@@ -1,3 +1,4 @@
+import { StringDecoder } from "node:string_decoder";
 import { run, shellQuote } from "./exec.ts";
 import type { Target } from "./target.ts";
 
@@ -57,6 +58,8 @@ function watchScript({ pgid, log }: Detached, offset: number): string {
  * connection leaves it for the next one.
  */
 async function follow(target: Target | undefined, script: string, options: { env?: NodeJS.ProcessEnv; signal?: AbortSignal; onData: (data: Buffer) => void; onStart?: (detached: Detached) => void; onConnect?: () => void }, watched?: Detached): Promise<Ended> {
+	// Chunks may split a multi-byte UTF-8 character, as in a log path.
+	const decoder = new StringDecoder("utf8");
 	let stderr = "";
 	let started = watched;
 	let connected = false;
@@ -65,7 +68,7 @@ async function follow(target: Target | undefined, script: string, options: { env
 		signal: options.signal,
 		onStdout: options.onData,
 		onStderr: (data) => {
-			stderr += data.toString();
+			stderr += decoder.write(data);
 			if (!connected && /^watch$/m.test(stderr)) {
 				connected = true;
 				options.onConnect?.();
@@ -77,6 +80,7 @@ async function follow(target: Target | undefined, script: string, options: { env
 			}
 		},
 	});
+	stderr += decoder.end();
 	const end = stderr.match(/^end (\d*)\n/m);
 	if (end) {
 		if (started) void run(target, `rm -f ${shellQuote(statusPath(started.log))}`, { timeoutMs: 10_000 }).catch(() => {});

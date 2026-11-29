@@ -18,8 +18,10 @@ function detectImage(buffer: Buffer): string | null {
 async function access({ target, signal }: Ops, path: string, ...tests: string[]): Promise<void> {
 	const quoted = shellQuote(path);
 	const script = `[ -e ${quoted} ] || exit 3; ${tests.map((test) => `[ ${test} ${quoted} ] || exit 4`).join("; ")}`;
+	const decoder = new StringDecoder("utf8");
 	let stderr = "";
-	const code = await run(target, script, { signal, onStderr: (data) => { stderr += data.toString(); } });
+	const code = await run(target, script, { signal, onStderr: (data) => { stderr += decoder.write(data); } });
+	stderr += decoder.end();
 	if (code === 3) throw new Error(`ENOENT: no such file or directory, access '${path}'`);
 	if (code === 4) throw new Error(`EACCES: permission denied, access '${path}'`);
 	if (code !== 0) throw new Error(stderr.trim() || `${target.backend} exited with code ${code}`);
@@ -172,8 +174,9 @@ export function createFindOperations({ target, signal }: Ops): FindOperations {
 			const stop = new AbortController();
 			const onAbort = () => stop.abort();
 			signal?.addEventListener("abort", onAbort, { once: true });
-			// stdout chunks may split a multi-byte UTF-8 character.
+			// Chunks may split a multi-byte UTF-8 character.
 			const decoder = new StringDecoder("utf8");
+			const stderrDecoder = new StringDecoder("utf8");
 			let rest = "";
 			let stderr = "";
 			try {
@@ -190,9 +193,10 @@ export function createFindOperations({ target, signal }: Ops): FindOperations {
 						if (results.length >= limit) stop.abort();
 					},
 					onStderr: (data) => {
-						stderr += data.toString();
+						stderr += stderrDecoder.write(data);
 					},
 				});
+				stderr += stderrDecoder.end();
 				rest = (rest + decoder.end()).replace(/^\.\//, "");
 				if (rest && results.length < limit && matches(rest)) results.push(rest);
 				if (code !== 0) throw new Error(stderr.trim() || `${target.backend} exited with code ${code}`);
