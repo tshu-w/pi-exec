@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, truncateTail, type TruncationResult } from "@earendil-works/pi-coding-agent";
 import { type Detached, type Ended, launch, type LaunchOptions, removeLog, stop, watch } from "./detached.ts";
 import { formatTarget, type Target } from "./target.ts";
@@ -105,6 +106,7 @@ export type JobStatus = "running" | "completed" | "failed" | "stopped";
 export type StopReason = "aborted" | "timeout" | "environment" | "session";
 
 export type BashResultDetails = {
+	id: string;
 	pgid: number;
 	command: string;
 	status: Exclude<JobStatus, "running">;
@@ -114,7 +116,7 @@ export type BashResultDetails = {
 };
 
 /** A background command's start, or the report of its end when a session ended before it did. */
-export type JobRecord = { pgid: number; log: string } & ({ event: "started"; command: string; environment?: string } | { event: "ended" });
+export type JobRecord = { id: string; pgid: number; log: string } & ({ event: "started"; command: string; environment?: string } | { event: "ended" });
 
 export function titleOf(command: string): string {
 	const [first = "", ...rest] = command.split("\n");
@@ -127,6 +129,7 @@ export const ENDINGS: Record<Exclude<StopReason, "timeout" | "session">, string>
 };
 
 export class Job {
+	readonly id = randomUUID();
 	detached?: Detached;
 	readonly tail = new Tail();
 	readonly startedAt = Date.now();
@@ -253,7 +256,7 @@ export class Jobs {
 		job.background = true;
 		this.background.push(job);
 		const { pgid, log } = job.detached!;
-		this.record({ event: "started", pgid, log, command: job.command, ...(job.target && { environment: formatTarget(job.target) }) });
+		this.record({ event: "started", id: job.id, pgid, log, command: job.command, ...(job.target && { environment: formatTarget(job.target) }) });
 		this.changed();
 	}
 
@@ -336,6 +339,7 @@ export class Jobs {
 		if (this.closing || job.reason === "session") return;
 		const { text, truncation } = job.result();
 		const details: BashResultDetails = {
+			id: job.id,
 			pgid: job.detached!.pgid,
 			command: job.command,
 			status: job.status,

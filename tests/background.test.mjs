@@ -29,7 +29,7 @@ test("a long command moves to the background, and its notification follows Pi's 
 		const lines = Array.from({ length: 2000 }, (_, i) => i + 1001).join("\n");
 		assert.match(textOf(message.content), new RegExp(`^<bash-result pgid="${pgid}" status="failed">\nCommand: sleep 1.5; seq 1 3000; exit 1\nWall time [\\d.]+ seconds\nOutput:\n\n`));
 		assert.ok(textOf(message.content).endsWith(`\n\n${lines}\n\n[Showing lines 1001-3000 of 3000. Full output: ${fullOutputPath}]\n\nCommand exited with code 1\n</bash-result>`));
-		assert.deepEqual(Object.keys(message.details).sort(), ["command", "fullOutputPath", "pgid", "seconds", "status", "truncation"]);
+		assert.deepEqual(Object.keys(message.details).sort(), ["command", "fullOutputPath", "id", "pgid", "seconds", "status", "truncation"]);
 		assert.equal(readFileSync(fullOutputPath, "utf8").split("\n").length, 3001);
 
 		const started = await callTool(session, "bash", { command: "printf 'one\\ntwo'", background: true });
@@ -86,4 +86,29 @@ test("leaving the session stops background commands, and the next start reports 
 	assert.equal(textOf(reports[0].content), `<bash-result pgid="${pgid}" status="stopped">\nCommand: echo $$ > ${pidFile}; exec sleep 300\nThe session ended before this command did.\nFull output: ${fullOutputPath}\n</bash-result>`);
 	assert.equal(session.isStreaming, false);
 	session.dispose();
+});
+
+test("reportLost matches jobs by id when pgid and command collide", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-background-"));
+	const session = await start(cwd);
+	try {
+		const logA = join(cwd, "a.log");
+		const logB = join(cwd, "b.log");
+		writeFileSync(logA, "still here");
+		session.sessionManager.appendCustomEntry("bash-job", { event: "started", id: "job-a", pgid: 42, log: logA, command: "sleep 300" });
+		session.sessionManager.appendCustomEntry("bash-job", { event: "started", id: "job-b", pgid: 42, log: logB, command: "sleep 300" });
+		session.sessionManager.appendCustomMessageEntry("bash-result", "<bash-result pgid=\"42\" status=\"completed\">\nCommand: sleep 300\nWall time 0.1 seconds\nOutput:\n\n(no output)\n</bash-result>", true, {
+			id: "job-b",
+			pgid: 42,
+			command: "sleep 300",
+			status: "completed",
+			seconds: 0.1,
+		});
+		await session.extensionRunner.emit({ type: "session_start", reason: "reload" });
+		const reports = session.messages.filter((message) => message.customType === "bash-result" && !message.details);
+		assert.equal(reports.length, 1);
+		assert.equal(textOf(reports[0].content), `<bash-result pgid="42" status="stopped">\nCommand: sleep 300\nThe session ended before this command did.\nFull output: ${logA}\n</bash-result>`);
+	} finally {
+		session.dispose();
+	}
 });

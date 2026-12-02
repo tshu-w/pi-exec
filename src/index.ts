@@ -189,17 +189,22 @@ export default function (pi: ExtensionAPI) {
 		const lost = new Map<string, JobRecord & { event: "started" }>();
 		for (const entry of ctx.sessionManager.getBranch() as SessionEntry[]) {
 			if (entry.type === "custom_message" && entry.customType === MESSAGE_TYPE && entry.details) {
-				const { pgid, command } = entry.details as BashResultDetails;
-				for (const [log, record] of lost) {
-					if (record.pgid !== pgid || record.command !== command) continue;
-					lost.delete(log);
-					break;
+				const { id, pgid, command } = entry.details as Partial<BashResultDetails>;
+				if (id) {
+					lost.delete(id);
+				} else {
+					for (const [key, record] of lost) {
+						if (record.pgid !== pgid || record.command !== command) continue;
+						lost.delete(key);
+						break;
+					}
 				}
 			}
 			if (entry.type !== "custom" || entry.customType !== JOB_ENTRY_TYPE) continue;
 			const record = entry.data as JobRecord;
-			if (record.event === "started") lost.set(record.log, record);
-			else lost.delete(record.log);
+			const key = record.id ?? record.log;
+			if (record.event === "started") lost.set(key, record);
+			else lost.delete(key);
 		}
 		if (lost.size === 0) return;
 		const results = await Promise.all([...lost.values()].map(async ({ pgid, log, command, environment }) => {
@@ -208,7 +213,7 @@ export default function (pi: ExtensionAPI) {
 			return `<${MESSAGE_TYPE} pgid="${pgid}" status="stopped">\nCommand: ${titleOf(command)}\n${LOST_RESULT}${kept ? `\nFull output: ${log}` : ""}\n</${MESSAGE_TYPE}>`;
 		}));
 		pi.sendMessage({ customType: MESSAGE_TYPE, content: results.join("\n\n"), display: true }, { deliverAs: "steer", triggerTurn: false });
-		for (const { pgid, log } of lost.values()) pi.appendEntry<JobRecord>(JOB_ENTRY_TYPE, { event: "ended", pgid, log });
+		for (const { id, pgid, log } of lost.values()) pi.appendEntry<JobRecord>(JOB_ENTRY_TYPE, { event: "ended", id: id ?? log, pgid, log });
 	};
 
 	const base = {
