@@ -16,7 +16,7 @@ export type Environment = {
 export const USAGE = "docker:[user@]container[:/path] or ssh:[user@]host[:/path]";
 
 export function parseEnvironment(spec: string): { target: Target; path?: string } {
-	const match = spec.trim().match(/^(docker|ssh):(?:([^@:/]+)@)?([^:@/]+)(?::(.*))?$/);
+	const match = spec.trim().match(/^(docker|ssh):(?:([^\s@:/\x00-\x1f\x7f-][^\s@:/\x00-\x1f\x7f]*)@)?([^\s@:/\x00-\x1f\x7f-][^\s@:/\x00-\x1f\x7f]*)(?::(.*))?$/);
 	if (!match) throw new Error(`Invalid environment: ${spec}. Use ${USAGE}.`);
 	const [, backend, user, host, path] = match;
 	return { target: { backend: backend as Backend, user, host }, path: path || undefined };

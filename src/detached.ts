@@ -27,7 +27,9 @@ export type LaunchOptions = {
 /** How a watched command ended: its exit code, or null when it ended without one or its environment stayed unreachable. */
 export type Ended = { exitCode: number | null; lost?: true };
 
-const statusPath = (log: string) => log.replace(/\.log$/, ".exit");
+const isRunLog = (log: string) => /\/pi-bash-[^/]+\/output\.log$/.test(log);
+
+const statusPath = (log: string) => isRunLog(log) ? log.replace(/\/output\.log$/, "/exit") : log.replace(/\.log$/, ".exit");
 
 /**
  * Streams `$log` from byte `$off` until the command ends, then reports its exit status file
@@ -103,11 +105,11 @@ export function launch(target: Target | undefined, options: LaunchOptions): Prom
 		shell +
 		// A new session detaches the command from Pi's terminal; macOS has no setsid, so perl starts it there.
 		`if command -v setsid >/dev/null 2>&1; then group=setsid; else group='perl -MPOSIX -e POSIX::setsid;exec@ARGV'; fi\n` +
-		`dir=\${TMPDIR:-/tmp}; base=$(mktemp "\${dir%/}/pi-bash-XXXXXX") && log=$base.log && mv "$base" "$log" || exit 1\n` +
+		`dir=\${TMPDIR:-/tmp}; run=$(mktemp -d "\${dir%/}/pi-bash-XXXXXX") && chmod 700 "$run" && log=$run/output.log || exit 1\n` +
 		`$group sh -c 'c=$1 l=$2 s=$3; shift 3; "$@" "$c" </dev/null >"$l" 2>&1; printf %s "$?" >"$s.tmp" && mv "$s.tmp" "$s"' ` +
-		`sh ${shellQuote(options.command)} "$log" "$base.exit" "$@" </dev/null >/dev/null 2>&1 &\n` +
+		`sh ${shellQuote(options.command)} "$log" "$run/exit" "$@" </dev/null >/dev/null 2>&1 &\n` +
 		`printf 'start %s %s\\n' "$!" "$log" >&2\n` +
-		`pgid=$! status=$base.exit off=0\n${WATCH}`;
+		`pgid=$! status=$run/exit off=0\n${WATCH}`;
 	return follow(target, script, options);
 }
 
@@ -124,5 +126,8 @@ export function stop(target: Target | undefined, pgids: number[]): Promise<void>
 }
 
 export function removeLog(target: Target | undefined, log: string): Promise<void> {
-	return run(target, `rm -f ${shellQuote(log)}`, { timeoutMs: 10_000 }).then(() => {}, () => {});
+	const script = isRunLog(log)
+		? `rm -f ${shellQuote(log)} ${shellQuote(statusPath(log))} ${shellQuote(`${statusPath(log)}.tmp`)} && rmdir ${shellQuote(log.slice(0, -"/output.log".length))}`
+		: `rm -f ${shellQuote(log)}`;
+	return run(target, script, { timeoutMs: 10_000 }).then(() => {}, () => {});
 }

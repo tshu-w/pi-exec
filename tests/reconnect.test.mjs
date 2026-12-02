@@ -11,6 +11,7 @@ const down = join(bin, "down");
 writeFileSync(join(bin, "ssh"), `#!/bin/sh
 [ "$(cat ${down} 2>/dev/null)" = hang ] && exec sleep 3600
 [ -e ${down} ] && { echo "ssh: connect to host fake: Connection refused" >&2; exit 255; }
+[ "$1" = "--" ] && shift
 exec sh -c "$2"
 `);
 chmodSync(join(bin, "ssh"), 0o755);

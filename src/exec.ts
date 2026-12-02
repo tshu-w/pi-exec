@@ -22,7 +22,7 @@ export function shellQuote(value: string): string {
 
 function command(target: Target | undefined, script: string, input: boolean): [string, string[]] {
 	if (!target) return ["sh", ["-c", script]];
-	if (target.backend === "ssh") return ["ssh", [formatAddress(target), `sh -c ${shellQuote(script)}`]];
+	if (target.backend === "ssh") return ["ssh", ["--", formatAddress(target), `sh -c ${shellQuote(script)}`]];
 	const args = ["exec", ...(input ? ["-i"] : []), ...(target.user ? ["-u", target.user] : []), target.host, "sh", "-c", script];
 	return ["docker", args];
 }

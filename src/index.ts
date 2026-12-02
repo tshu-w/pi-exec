@@ -87,13 +87,22 @@ function deserialize(data: unknown): Environment | null {
 	}
 }
 
+function unavailableMessage(spec: string, reason: string): string {
+	return `Execution environment ${spec} is unavailable.\n${reason.trim().replace(/^/gm, "  ")}\nUse /env to select a working environment, or /env off to run locally.`;
+}
+
 function findPersisted(entries: SessionEntry[]): { found: boolean; state: EnvState } {
 	const entry = entries.filter((item) => item.type === "custom" && item.customType === ENTRY_TYPE).pop();
 	if (!entry) return { found: false, state: LOCAL };
 	const env = deserialize(entry.data);
 	if (env) return { found: true, state: { kind: "remote", env } };
-	const error = (entry.data as { error?: unknown } | undefined)?.error;
-	return { found: true, state: typeof error === "string" ? { kind: "unavailable", error } : LOCAL };
+	const record = entry.data as { environment?: unknown; error?: unknown } | undefined;
+	if (typeof record?.error === "string") return { found: true, state: { kind: "unavailable", error: record.error } };
+	if (record?.environment !== undefined && record.environment !== null) {
+		const spec = typeof record.environment === "string" ? record.environment : String(record.environment);
+		return { found: true, state: { kind: "unavailable", error: unavailableMessage(spec, `Invalid environment: ${spec}. Use ${USAGE}.`) } };
+	}
+	return { found: true, state: LOCAL };
 }
 
 function parseJobRecord(data: unknown): JobRecord | null {
@@ -105,8 +114,9 @@ function parseJobRecord(data: unknown): JobRecord | null {
 	const id = "id" in data && typeof data.id === "string" ? data.id : log;
 	if (event === "ended") return { event: "ended", id, pgid, log };
 	if (event === "started" && "command" in data && typeof data.command === "string") {
-		const environment = "environment" in data && typeof data.environment === "string" ? data.environment : undefined;
-		return { event: "started", id, pgid, log, command: data.command, ...(environment && { environment }) };
+		const hasEnvironment = "environment" in data && data.environment !== undefined;
+		const environment = hasEnvironment ? (typeof data.environment === "string" ? data.environment : "") : undefined;
+		return { event: "started", id, pgid, log, command: data.command, ...(hasEnvironment && { environment }) };
 	}
 	return null;
 }
@@ -257,8 +267,11 @@ export default function (pi: ExtensionAPI) {
 		}
 		if (lost.size === 0) return;
 		const results = await Promise.all([...lost.values()].map(async ({ pgid, log, command, environment }) => {
-			const target = environment ? parseEnvironment(environment).target : undefined;
-			const kept = await run(target, `test -f ${shellQuote(log)}`, { timeoutMs: 10_000 }).then((code) => code === 0, () => false);
+			let kept = false;
+			try {
+				const target = environment !== undefined ? parseEnvironment(environment).target : undefined;
+				kept = await run(target, `test -f ${shellQuote(log)}`, { timeoutMs: 10_000 }).then((code) => code === 0, () => false);
+			} catch {}
 			return `<${MESSAGE_TYPE} pgid="${pgid}" status="stopped">\nCommand: ${titleOf(command)}\n${LOST_RESULT}${kept ? `\nFull output: ${log}` : ""}\n</${MESSAGE_TYPE}>`;
 		}));
 		pi.sendMessage({ customType: MESSAGE_TYPE, content: results.join("\n\n"), display: true }, { deliverAs: "steer", triggerTurn: false });
@@ -436,7 +449,7 @@ export default function (pi: ExtensionAPI) {
 				return;
 			} catch (error) {
 				const reason = error instanceof Error ? error.message : String(error);
-				const message = `Execution environment ${flag} is unavailable.\n${reason.trim().replace(/^/gm, "  ")}\nUse /env to select a working environment, or /env off to run locally.`;
+				const message = unavailableMessage(flag, reason);
 				setState({ kind: "unavailable", error: message }, ctx);
 				persist(ctx);
 				notify(ctx, message, "error");

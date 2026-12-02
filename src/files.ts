@@ -53,7 +53,7 @@ export function createWriteOperations({ target, signal }: Ops): WriteOperations 
 				`printf 'incomplete write: expected ${expectedBytes} bytes, received %s bytes\\n' "$actual" >&2; exit 1; fi; ` +
 				`if [ -e "$target" ]; then ` +
 				`mode=$(stat -c %a "$target" 2>/dev/null || stat -f %Lp "$target"); chmod "$mode" "$tmp"; ` +
-				`else chmod 644 "$tmp"; fi; mv "$tmp" "$target"; trap - EXIT`;
+				`else chmod =rw "$tmp"; fi; mv "$tmp" "$target"; trap - EXIT`;
 			await exec(target, script, { signal, input: content });
 		},
 		mkdir: async (path) => {

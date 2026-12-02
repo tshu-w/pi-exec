@@ -32,8 +32,8 @@ A foreground command still running after `backgroundAfterSecs` seconds (under `"
 The results, for a moved and a started command, include no output; details are `{ pgid, fullOutputPath }`, with no `structuredContent`:
 
 ```text
-Command moved to the background (process group 12345). Full output: /tmp/pi-bash-a1b2c3.log
-Command started (process group 12345). Full output: /tmp/pi-bash-a1b2c3.log
+Command moved to the background (process group 12345). Full output: /tmp/pi-bash-a1b2c3/output.log
+Command started (process group 12345). Full output: /tmp/pi-bash-a1b2c3/output.log
 ```
 
 In nested tool calls, such as from a `codemode` script, commands stay in the foreground, and `background` fails with:
@@ -44,7 +44,7 @@ In nested tool calls, such as from a `codemode` script, commands stay in the for
 
 ## 3. Logs
 
-Each command writes its output to `${TMPDIR:-/tmp}/pi-bash-XXXXXX.log` in its environment; it is the `Full output` file in results and notifications. A foreground command's log is deleted when the command ends untruncated, without waiting; a failed deletion keeps it. Background commands' logs are kept.
+Each command writes its output to `${TMPDIR:-/tmp}/pi-bash-XXXXXX/output.log` in its environment; it is the `Full output` file in results and notifications. A foreground command's log is deleted when the command ends untruncated, without waiting; a failed deletion keeps it. Background commands' logs are kept.
 
 ## 4. Notifications
 
@@ -58,7 +58,7 @@ Output:
 
 <output>
 
-[Showing lines 1801-3800 of 3800. Full output: /tmp/pi-bash-a1b2c3.log]
+[Showing lines 1801-3800 of 3800. Full output: /tmp/pi-bash-a1b2c3/output.log]
 
 Command exited with code 1
 </bash-result>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "pi-exec-background-home-"));
@@ -22,6 +22,8 @@ test("a long command moves to the background, and its notification follows Pi's 
 	try {
 		const moved = await callTool(session, "bash", { command: "sleep 1.5; seq 1 3000; exit 1" });
 		const { pgid, fullOutputPath } = moved.details;
+		assert.match(fullOutputPath, /\/pi-bash-[^/]+\/output\.log$/);
+		assert.equal(statSync(dirname(fullOutputPath)).mode & 0o777, 0o700);
 		assert.equal(textOf(moved.content), `Command moved to the background (process group ${pgid}). Full output: ${fullOutputPath}`);
 		assert.equal(moved.structuredContent, undefined);
 
@@ -41,9 +43,19 @@ test("a long command moves to the background, and its notification follows Pi's 
 		await session.extensionRunner.emit({ type: "session_start", reason: "reload" });
 		assert.equal((await notifications(session, 2)).length, 2);
 
-		// A foreground command does not leave its log behind.
-		const quick = await callTool(session, "bash", { command: "echo $PI_SESSION_ID" });
-		assert.equal(textOf(quick.content), `${session.sessionManager.getSessionId()}\n`);
+		// A foreground command does not leave its log or directory behind.
+		const fgTmp = mkdtempSync(join(tmpdir(), "pi-exec-fg-tmp-"));
+		const prevTmp = process.env.TMPDIR;
+		process.env.TMPDIR = fgTmp;
+		try {
+			const quick = await callTool(session, "bash", { command: "echo $PI_SESSION_ID" });
+			assert.equal(textOf(quick.content), `${session.sessionManager.getSessionId()}\n`);
+			for (let i = 0; i < 50 && readdirSync(fgTmp).length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+			assert.deepEqual(readdirSync(fgTmp), []);
+		} finally {
+			if (prevTmp === undefined) delete process.env.TMPDIR;
+			else process.env.TMPDIR = prevTmp;
+		}
 
 		// A command leads its own session, so it cannot take Pi's terminal.
 		const leader = await callTool(session, "bash", { command: "ps -o stat= -p $(ps -o pgid= -p $$)" });
