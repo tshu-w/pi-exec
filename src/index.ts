@@ -46,6 +46,17 @@ const ENV_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"];
 
 type PersistedState = { environment: string; home: string } | { environment: null; error?: string };
 
+type EnvState =
+	| { kind: "local" }
+	| { kind: "remote"; env: Environment }
+	| { kind: "unavailable"; error: string };
+
+const LOCAL: EnvState = { kind: "local" };
+
+function assertNever(value: never): never {
+	throw new Error(`Unexpected state: ${JSON.stringify(value)}`);
+}
+
 type SessionEntry = { type: string; customType?: string; data?: unknown; details?: unknown };
 
 async function resolveEnvironment(spec: string): Promise<Environment> {
@@ -56,9 +67,13 @@ async function resolveEnvironment(spec: string): Promise<Environment> {
 	return { target, cwd: resolved, home };
 }
 
-function serialize(env: Environment | null, error?: string): PersistedState {
-	if (env) return { environment: formatEnvironment(env), home: env.home };
-	return error ? { environment: null, error } : { environment: null };
+function serialize(state: EnvState): PersistedState {
+	switch (state.kind) {
+		case "remote": return { environment: formatEnvironment(state.env), home: state.env.home };
+		case "unavailable": return { environment: null, error: state.error };
+		case "local": return { environment: null };
+		default: return assertNever(state);
+	}
 }
 
 function deserialize(data: unknown): Environment | null {
@@ -72,11 +87,13 @@ function deserialize(data: unknown): Environment | null {
 	}
 }
 
-function findPersisted(entries: SessionEntry[]): { found: boolean; env: Environment | null; error?: string } {
+function findPersisted(entries: SessionEntry[]): { found: boolean; state: EnvState } {
 	const entry = entries.filter((item) => item.type === "custom" && item.customType === ENTRY_TYPE).pop();
-	if (!entry) return { found: false, env: null };
+	if (!entry) return { found: false, state: LOCAL };
+	const env = deserialize(entry.data);
+	if (env) return { found: true, state: { kind: "remote", env } };
 	const error = (entry.data as { error?: unknown } | undefined)?.error;
-	return { found: true, env: deserialize(entry.data), error: typeof error === "string" ? error : undefined };
+	return { found: true, state: typeof error === "string" ? { kind: "unavailable", error } : LOCAL };
 }
 
 function sshHosts(): string[] {
@@ -125,63 +142,78 @@ export default function (pi: ExtensionAPI) {
 	let backgroundAfterSecs = DEFAULT_BACKGROUND_AFTER_SECS;
 	let shellPath: string | undefined;
 	let shellCommandPrefix: string | undefined;
-	let active: Environment | null = null;
-	// Set when a requested environment failed; tools must not fall back to local execution.
-	let failure: string | undefined;
+	let envState: EnvState = LOCAL;
 	let sessionId: string | undefined;
 	// An Agent that pi-agents creates runs in this environment, and its `cwd` is a path there.
 	pi.events.on("agent:spawn", (data) => {
 		const child = data as { spawnerId: string; disown: boolean; cwd?: string; entries: { customType: string; data: unknown }[]; error?: string };
-		if (child.spawnerId !== sessionId || (!active && !failure)) return;
+		if (child.spawnerId !== sessionId || envState.kind === "local") return;
 		if (child.disown) {
 			child.error = "An Agent in an execution environment cannot disown an Agent.";
 			return;
 		}
-		const env = active && child.cwd !== undefined ? { ...active, cwd: path.posix.resolve(active.cwd, expandHome(child.cwd, active.home)) } : active;
-		child.entries.push({ customType: ENTRY_TYPE, data: serialize(env, failure) });
-		if (active) child.cwd = undefined;
+		switch (envState.kind) {
+			case "unavailable":
+				child.entries.push({ customType: ENTRY_TYPE, data: serialize(envState) });
+				return;
+			case "remote": {
+				const env = child.cwd !== undefined
+					? { ...envState.env, cwd: path.posix.resolve(envState.env.cwd, expandHome(child.cwd, envState.env.home)) }
+					: envState.env;
+				child.entries.push({ customType: ENTRY_TYPE, data: serialize({ kind: "remote", env }) });
+				child.cwd = undefined;
+				return;
+			}
+			default:
+				return assertNever(envState);
+		}
 	});
 
-	const current = () => {
-		if (failure) throw new Error(failure);
-		return active;
+	const current = (): Environment | null => {
+		switch (envState.kind) {
+			case "local": return null;
+			case "remote": return envState.env;
+			case "unavailable": throw new Error(envState.error);
+			default: return assertNever(envState);
+		}
 	};
 
 	const toolList = () => formatList([...ENV_TOOLS.filter((name) => pi.getActiveTools().includes(name)), "user ! commands"]);
 
 	const updateStatus = (ctx: ExtensionContext) => {
 		if (!ctx.hasUI) return;
-		if (!active) return ctx.ui.setStatus("env", undefined);
-		const label = active.target.backend === "ssh" ? "SSH" : "Docker";
-		ctx.ui.setStatus("env", ctx.ui.theme.fg("accent", `${label}: ${formatAddress(active.target)}:${active.cwd}`));
+		if (envState.kind !== "remote") return ctx.ui.setStatus("env", undefined);
+		const { env } = envState;
+		const label = env.target.backend === "ssh" ? "SSH" : "Docker";
+		ctx.ui.setStatus("env", ctx.ui.theme.fg("accent", `${label}: ${formatAddress(env.target)}:${env.cwd}`));
 	};
 
 	/** Switches the environment and stops the commands started in the one left. */
-	const setActive = (next: Environment | null, ctx: ExtensionContext, error?: string) => {
-		const previous = active;
-		active = next;
-		failure = next ? undefined : error;
-		if (!sameTarget(previous?.target, next?.target)) jobs.stopOutside(next?.target);
+	const setState = (next: EnvState, ctx: ExtensionContext) => {
+		const previous = envState.kind === "remote" ? envState.env.target : undefined;
+		const nextTarget = next.kind === "remote" ? next.env.target : undefined;
+		envState = next;
+		if (!sameTarget(previous, nextTarget)) jobs.stopOutside(nextTarget);
 		updateStatus(ctx);
 	};
 
 	const persist = (ctx: ExtensionContext) => {
 		const saved = findPersisted(ctx.sessionManager.getBranch() as SessionEntry[]);
-		const same = saved.found && JSON.stringify(serialize(saved.env, saved.error)) === JSON.stringify(serialize(active, failure));
-		if (!same) pi.appendEntry(ENTRY_TYPE, serialize(active, failure));
+		const same = saved.found && JSON.stringify(serialize(saved.state)) === JSON.stringify(serialize(envState));
+		if (!same) pi.appendEntry(ENTRY_TYPE, serialize(envState));
 	};
 
 	const notify = (ctx: ExtensionContext, message: string, type: "info" | "error" = "info") => {
 		if (ctx.hasUI) ctx.ui.notify(message, type);
 	};
 
-	const announceEnabled = (ctx: ExtensionContext) => {
-		notify(ctx, `Execution environment enabled: ${formatEnvironment(active!)} (disable: /env off)`);
+	const announceEnabled = (ctx: ExtensionContext, env: Environment) => {
+		notify(ctx, `Execution environment enabled: ${formatEnvironment(env)} (disable: /env off)`);
 	};
 
 	const restore = (ctx: ExtensionContext) => {
 		const saved = findPersisted(ctx.sessionManager.getBranch() as SessionEntry[]);
-		setActive(saved.env, ctx, saved.error);
+		setState(saved.state, ctx);
 	};
 
 	/** Reports the background commands of the branch without a notification in the session, in one notification without a turn. */
@@ -326,7 +358,7 @@ export default function (pi: ExtensionAPI) {
 		description: "Show or switch the execution environment. Use `/env off` to return to local execution.",
 		getArgumentCompletions: (prefix): AutocompleteItem[] | null => {
 			const items: AutocompleteItem[] = [{ value: "off", label: "off", description: "Return to local execution" }];
-			if (active) items.push({ value: formatEnvironment(active), label: formatTarget(active.target), description: `Current environment (${active.cwd})` });
+			if (envState.kind === "remote") items.push({ value: formatEnvironment(envState.env), label: formatTarget(envState.env.target), description: `Current environment (${envState.env.cwd})` });
 			for (const name of runningContainers()) items.push({ value: `docker:${name}`, label: `docker:${name}`, description: "Running container" });
 			for (const host of sshHosts()) items.push({ value: `ssh:${host}`, label: `ssh:${host}`, description: "Host from ~/.ssh/config" });
 			const trimmed = prefix.trim();
@@ -337,26 +369,31 @@ export default function (pi: ExtensionAPI) {
 		handler: async (args, ctx) => {
 			const spec = args?.trim() ?? "";
 			if (!spec) {
-				notify(ctx, active
-					? `Execution environment: ${formatEnvironment(active)} (disable: /env off)`
-					: failure ?? `Execution environment: off. Enable with /env ${USAGE}.`);
+				switch (envState.kind) {
+					case "remote": notify(ctx, `Execution environment: ${formatEnvironment(envState.env)} (disable: /env off)`); break;
+					case "unavailable": notify(ctx, envState.error); break;
+					case "local": notify(ctx, `Execution environment: off. Enable with /env ${USAGE}.`); break;
+					default: assertNever(envState);
+				}
 				return;
 			}
 			if (spec === "off") {
-				if (!active && !failure) return;
-				setActive(null, ctx);
+				if (envState.kind === "local") return;
+				setState(LOCAL, ctx);
 				persist(ctx);
 				notify(ctx, "Execution environment disabled.");
 				return;
 			}
+			let env: Environment;
 			try {
-				setActive(await resolveEnvironment(spec), ctx);
+				env = await resolveEnvironment(spec);
 			} catch (error) {
 				notify(ctx, `Failed to enable execution environment: ${error instanceof Error ? error.message : String(error)}`, "error");
 				return;
 			}
+			setState({ kind: "remote", env }, ctx);
 			persist(ctx);
-			announceEnabled(ctx);
+			announceEnabled(ctx, env);
 		},
 	});
 
@@ -375,15 +412,17 @@ export default function (pi: ExtensionAPI) {
 		const persisted = findPersisted(ctx.sessionManager.getBranch() as SessionEntry[]);
 		if (typeof flag === "string" && flag.trim() && (event.reason === "startup" || event.reason === "new" || !persisted.found)) {
 			try {
-				setActive(await resolveEnvironment(flag), ctx);
+				const env = await resolveEnvironment(flag);
+				setState({ kind: "remote", env }, ctx);
 				persist(ctx);
-				if (event.reason === "startup") announceEnabled(ctx);
+				if (event.reason === "startup") announceEnabled(ctx, env);
 				return;
 			} catch (error) {
 				const reason = error instanceof Error ? error.message : String(error);
-				setActive(null, ctx, `Execution environment ${flag} is unavailable.\n${reason.trim().replace(/^/gm, "  ")}\nUse /env to select a working environment, or /env off to run locally.`);
+				const message = `Execution environment ${flag} is unavailable.\n${reason.trim().replace(/^/gm, "  ")}\nUse /env to select a working environment, or /env off to run locally.`;
+				setState({ kind: "unavailable", error: message }, ctx);
 				persist(ctx);
-				notify(ctx, failure!, "error");
+				notify(ctx, message, "error");
 				return;
 			}
 		}
@@ -393,7 +432,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_tree", async (_event, ctx) => restore(ctx));
 
 	pi.on("session_shutdown", async () => {
-		active = null;
+		envState = LOCAL;
 		ui.stop();
 		await jobs.shutdown();
 	});
@@ -406,8 +445,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("before_agent_start", async (event) => {
-		const env = active;
-		if (!env) return;
+		if (envState.kind !== "remote") return;
+		const { env } = envState;
 		const options = event.systemPromptOptions;
 		options.cwd = env.cwd;
 		options.sections.env = `Execution environment: ${formatTarget(env.target)}. ${toolList()} execute there; other tools run locally.\n/env off switches them back to local execution.`;

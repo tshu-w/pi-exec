@@ -1,5 +1,4 @@
 import { posix } from "node:path";
-import { StringDecoder } from "node:string_decoder";
 import { DEFAULT_MAX_BYTES, formatSize, truncateHead, truncateLine } from "@earendil-works/pi-coding-agent";
 import { run, shellQuote } from "./exec.ts";
 import type { Target } from "./target.ts";
@@ -37,9 +36,6 @@ export async function grep(target: Target, searchPath: string, params: GrepParam
 
 	let isDirectory = false;
 	let header = true;
-	// Chunks may split a multi-byte UTF-8 character.
-	const stdoutDecoder = new StringDecoder("utf8");
-	const stderrDecoder = new StringDecoder("utf8");
 	let rest = "";
 	let stderr = "";
 	let matchCount = 0;
@@ -100,17 +96,15 @@ export async function grep(target: Target, searchPath: string, params: GrepParam
 	try {
 		code = await run(target, script, {
 			signal: stop.signal,
-			onStdout: (data) => {
-				const items = (rest + stdoutDecoder.write(data)).split("\n");
+			onStdoutText: (text) => {
+				const items = (rest + text).split("\n");
 				rest = items.pop()!;
 				for (const item of items) if (!stop.signal.aborted) onLine(item);
 			},
-			onStderr: (data) => {
-				stderr += stderrDecoder.write(data);
+			onStderrText: (text) => {
+				stderr += text;
 			},
 		});
-		stderr += stderrDecoder.end();
-		rest += stdoutDecoder.end();
 		if (rest) onLine(rest);
 	} catch (error) {
 		if (signal?.aborted || !limitReached) throw signal?.aborted ? new Error("Operation aborted") : error;

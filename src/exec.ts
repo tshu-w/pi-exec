@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { formatAddress, type Target } from "./target.ts";
 
 const TERMINATION_GRACE_MS = 250;
@@ -11,6 +12,8 @@ export type RunOptions = {
 	env?: NodeJS.ProcessEnv;
 	onStdout?: (data: Buffer) => void;
 	onStderr?: (data: Buffer) => void;
+	onStdoutText?: (text: string) => void;
+	onStderrText?: (text: string) => void;
 };
 
 export function shellQuote(value: string): string {
@@ -40,6 +43,19 @@ export function run(target: Target | undefined, script: string, options: RunOpti
 		let timeoutTimer: NodeJS.Timeout | undefined;
 		let killTimer: NodeJS.Timeout | undefined;
 
+		const stdoutDecoder = options.onStdoutText ? new StringDecoder("utf8") : undefined;
+		const stderrDecoder = options.onStderrText ? new StringDecoder("utf8") : undefined;
+		const flush = () => {
+			if (stdoutDecoder) {
+				const tail = stdoutDecoder.end();
+				if (tail) options.onStdoutText!(tail);
+			}
+			if (stderrDecoder) {
+				const tail = stderrDecoder.end();
+				if (tail) options.onStderrText!(tail);
+			}
+		};
+
 		const settle = (error: Error | undefined, code?: number | null) => {
 			if (settled) return;
 			settled = true;
@@ -47,7 +63,15 @@ export function run(target: Target | undefined, script: string, options: RunOpti
 			if (killTimer) clearTimeout(killTimer);
 			options.signal?.removeEventListener("abort", onAbort);
 			if (error) reject(error);
-			else resolve(code ?? null);
+			else {
+				try {
+					flush();
+				} catch (flushError) {
+					reject(flushError);
+					return;
+				}
+				resolve(code ?? null);
+			}
 		};
 		const stop = (error: Error) => {
 			if (settled || stopError) return;
@@ -60,8 +84,20 @@ export function run(target: Target | undefined, script: string, options: RunOpti
 		};
 		const onAbort = () => stop(new Error("aborted"));
 
-		child.stdout!.on("data", options.onStdout ?? (() => {}));
-		child.stderr!.on("data", options.onStderr ?? (() => {}));
+		child.stdout!.on("data", (data: Buffer) => {
+			options.onStdout?.(data);
+			if (stdoutDecoder) {
+				const text = stdoutDecoder.write(data);
+				if (text) options.onStdoutText!(text);
+			}
+		});
+		child.stderr!.on("data", (data: Buffer) => {
+			options.onStderr?.(data);
+			if (stderrDecoder) {
+				const text = stderrDecoder.write(data);
+				if (text) options.onStderrText!(text);
+			}
+		});
 		child.on("error", (error) => settle(stopError ?? error));
 		child.on("close", (code) => settle(stopError, code));
 		options.signal?.addEventListener("abort", onAbort, { once: true });
