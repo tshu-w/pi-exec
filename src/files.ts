@@ -14,7 +14,6 @@ function detectImage(buffer: Buffer): string | null {
 	return null;
 }
 
-/** Checks a file like fs.access: missing and unpermitted files fail with Node's messages. */
 async function access({ target, signal }: Ops, path: string, ...tests: string[]): Promise<void> {
 	const quoted = shellQuote(path);
 	const script = `[ -e ${quoted} ] || exit 3; ${tests.map((test) => `[ ${test} ${quoted} ] || exit 4`).join("; ")}`;

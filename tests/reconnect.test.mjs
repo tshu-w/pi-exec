@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { mock, test } from "node:test";
 
 process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "pi-exec-reconnect-home-"));
-// An `ssh` that runs scripts locally; while `down` exists, it fails or hangs as `down` says, as an unreachable host does.
 const bin = mkdtempSync(join(tmpdir(), "pi-exec-ssh-"));
 const down = join(bin, "down");
 writeFileSync(join(bin, "ssh"), `#!/bin/sh

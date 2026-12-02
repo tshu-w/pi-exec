@@ -9,9 +9,7 @@ export type Target = {
 
 export type Environment = {
 	target: Target;
-	/** Working directory in the environment. */
 	cwd: string;
-	/** Home directory of the environment user. */
 	home: string;
 };
 

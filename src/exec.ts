@@ -13,8 +13,6 @@ export type RunOptions = {
 	onStderr?: (data: Buffer) => void;
 };
 
-// Quote for a POSIX shell. Double quotes are not enough: $, backticks, and !
-// still expand inside them.
 export function shellQuote(value: string): string {
 	return `'${value.replace(/'/g, `'\\''`)}'`;
 }

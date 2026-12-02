@@ -20,11 +20,10 @@ Without a path, the working directory is the user's home. In a session,
 
 Built-in tools and user `!` commands run in the environment, and paths
 resolve there. Pi Exec reads project context files such as `AGENTS.md` from
-the environment and saves the environment with the session. If `--env` is
-unreachable, tools fail instead of running locally. Agents that
-[pi-agents](https://github.com/tshu-w/pi-agents) creates run in the same
-environment and cannot be disowned. Their `cwd` is a path in that
-environment.
+the environment and saves the environment with the session. If the environment
+specified by `--env` is unreachable, tools fail instead of running locally.
+Agents that [pi-agents](https://github.com/tshu-w/pi-agents) creates run in
+the same environment, resolve `cwd` there, and cannot be disowned.
 
 Pi Exec moves a `bash` command to the background if it is still running after
 `backgroundAfterSecs` and notifies the model when it ends. `/jobs` lists

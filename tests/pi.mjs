@@ -37,7 +37,6 @@ export async function notifications(session, count, timeoutMs = 20_000) {
 	}
 }
 
-/** Calls a tool of the Session; resolves with its result or rejects with its error. */
 export function callTool(session, name, args, signal = new AbortController().signal) {
 	const id = `test-${Math.random().toString(36).slice(2)}`;
 	return session.getToolDefinition(name).execute(id, args, signal, undefined, session.extensionRunner.createToolContext(id, signal));

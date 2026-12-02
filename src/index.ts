@@ -48,7 +48,6 @@ type PersistedState = { environment: string; home: string } | { environment: nul
 
 type SessionEntry = { type: string; customType?: string; data?: unknown; details?: unknown };
 
-/** Starts an environment from its spec: the path must exist; without one, the user's home. */
 async function resolveEnvironment(spec: string): Promise<Environment> {
 	const { target, path: cwd } = parseEnvironment(spec);
 	const script = `${cwd ? `cd ${shellQuote(cwd)}` : "cd"} && printf '%s\\n%s' "$HOME" "$(pwd)"`;
@@ -106,7 +105,6 @@ function runningContainers(): string[] {
 	}
 }
 
-/** `a, b, and c` */
 function formatList(items: string[]): string {
 	if (items.length <= 2) return items.join(" and ");
 	return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
@@ -273,7 +271,6 @@ export default function (pi: ExtensionAPI) {
 			const nested = id.includes("/");
 			if (params.background && nested) throw new Error("`background` is not available in nested tool calls.");
 			const moveAfterMs = params.background ? 0 : nested ? undefined : backgroundAfterSecs * 1000;
-			// Pi's shell settings are for the local shell.
 			const options = { moveAfterMs, started: params.background, ...(!env && { shell: localShell(), commandPrefix: shellCommandPrefix }) };
 			return executeBash(jobs, env?.target, env?.cwd ?? ctx.cwd, options, [id, params, signal, onUpdate, env ? { ...ctx, cwd: env.cwd } : ctx]);
 		},
@@ -409,7 +406,6 @@ export default function (pi: ExtensionAPI) {
 		const options = event.systemPromptOptions;
 		options.cwd = env.cwd;
 		options.sections.env = `Execution environment: ${formatTarget(env.target)}. ${toolList()} execute there; other tools run locally.\n/env off switches them back to local execution.`;
-		// Keep the global context file; project ones come from the environment.
 		const agentDir = path.resolve(getAgentDir());
 		const global = options.contextFiles.filter((file) => path.dirname(file.path) === agentDir);
 		const project = await loadContextFiles(env.target, env.cwd).catch(() => []);

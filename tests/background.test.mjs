@@ -38,7 +38,6 @@ test("a long command moves to the background, and its notification follows Pi's 
 		assert.match(textOf(done.content), /status="completed">\nCommand: printf 'one\\ntwo'\nWall time [\d.]+ seconds\nOutput:\n\none\ntwo\n<\/bash-result>$/);
 		assert.equal(done.details.fullOutputPath, undefined);
 
-		// Commands that ended and notified are not reported again.
 		await session.extensionRunner.emit({ type: "session_start", reason: "reload" });
 		assert.equal((await notifications(session, 2)).length, 2);
 
@@ -72,7 +71,6 @@ test("leaving the session stops background commands, and the next start reports 
 	const { details: { pgid, fullOutputPath } } = await callTool(session, "bash", { command: `echo $$ > ${pidFile}; exec sleep 300`, background: true });
 	for (let i = 0; i < 50 && !existsSync(pidFile); i++) await new Promise((resolve) => setTimeout(resolve, 100));
 	const pid = Number(readFileSync(pidFile, "utf8"));
-	// A running background command keeps an idle session from being shut down.
 	assert.equal(busy(), true);
 	await session.extensionRunner.emit({ type: "session_shutdown" });
 	assert.equal(busy(), false);

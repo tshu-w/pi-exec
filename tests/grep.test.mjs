@@ -8,7 +8,6 @@ import { grep } from "../src/grep.ts";
 const target = { backend: "ssh", host: "unused.invalid" };
 const byteChunks = (text) => Array.from(Buffer.from(text), (byte) => Buffer.from([byte]));
 
-// Runs the real grep and run code without spawning a process, splitting output at every byte.
 function mockOutput(t, { stdout = "", stderr = "", code = 0 }) {
 	t.mock.method(childProcess, "spawn", () => {
 		const child = new EventEmitter();
@@ -32,7 +31,6 @@ function mockOutput(t, { stdout = "", stderr = "", code = 0 }) {
 const match = (path, line, text) => JSON.stringify({ type: "match", data: { path: { text: path }, line_number: line, lines: { text: `${text}\n` } } });
 
 test("grep preserves UTF-8 when stdout splits every byte", async (t) => {
-	// The last line has no newline.
 	mockOutput(t, { stdout: `d\n${match("/work/中文.ts", 1, "你好 café")}\n${match("/work/😀.ts", 2, "世界")}` });
 	const result = await grep(target, "/work", { pattern: "x" });
 	assert.equal(result.content[0].text, "中文.ts:1: 你好 café\n😀.ts:2: 世界");

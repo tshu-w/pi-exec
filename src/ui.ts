@@ -33,7 +33,6 @@ import {
 import { type BashResultDetails, type Job, type Jobs, MESSAGE_TYPE, titleOf } from "./jobs.ts";
 
 const WIDGET_KEY = "pi-exec";
-// As Pi's bash output preview.
 const PREVIEW_LINES = 5;
 const VIEW_UPDATE_MS = 100;
 
@@ -41,7 +40,6 @@ type ToolResult = Parameters<ToolExecutionComponent["updateResult"]>[0];
 type BashDefinition = ConstructorParameters<typeof ToolExecutionComponent>[4];
 type TimerState = { startedAt?: number; endedAt?: number; interval?: ReturnType<typeof setInterval> };
 
-/** Durations as Pi shows them: `4.2s` below a minute, then `1m 30s` and `2h 3m 4s`. */
 function formatDuration(ms: number): string {
 	const seconds = ms / 1000;
 	if (seconds < 60) return `${seconds.toFixed(1)}s`;
@@ -108,7 +106,6 @@ function renderNotification(text: string, details: BashResultDetails, expanded: 
 			});
 		}
 	}
-	// As Pi's bash renderer warns of truncated output.
 	if (details.truncation?.truncated && details.fullOutputPath) {
 		const { truncation } = details;
 		const shown = truncation.truncatedBy === "lines"
@@ -135,7 +132,6 @@ function scrollKey(keys: KeybindingsManager, data: string, page: number): number
 	return moves.find(([action]) => keys.matches(data, action))?.[1];
 }
 
-/** A background command as Pi's bash tool shows it, live from its output. */
 class JobViewer implements Component, Focusable {
 	private readonly tool: ToolExecutionComponent;
 	private expanded = false;
@@ -230,7 +226,6 @@ class JobViewer implements Component, Focusable {
 	}
 }
 
-/** A filterable list in place of the editor. */
 class ListSelector extends Container implements Focusable {
 	private readonly input = new Input();
 	private readonly listContainer = new Container();

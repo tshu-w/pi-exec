@@ -127,7 +127,6 @@ export function stop(target: Target | undefined, pgids: number[]): Promise<void>
 	return run(target, script, { timeoutMs: 10_000 }).then(() => {}, () => {});
 }
 
-/** Removes a command's log. */
 export function removeLog(target: Target | undefined, log: string): Promise<void> {
 	return run(target, `rm -f ${shellQuote(log)}`, { timeoutMs: 10_000 }).then(() => {}, () => {});
 }

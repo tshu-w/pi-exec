@@ -6,16 +6,12 @@ export const MESSAGE_TYPE = "bash-result";
 /** The first wait before watching a command again after its connection failed; it doubles up to `RECONNECT_MAX_MS`. */
 const RECONNECT_MS = 2000;
 const RECONNECT_MAX_MS = 60_000;
-/** How long an environment may stay unreachable before its command is given up. */
 const LOST_AFTER_MS = 5 * 60_000;
-/** How long a stopped command's watcher may take to see it end. */
 const STOP_WAIT_MS = 2000;
-/** How long a command stopped while starting may still start, and then be stopped. */
 const START_WAIT_MS = 15_000;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms).unref());
 
-/** Waits `ms`, or until `signal` aborts. */
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
 	const done = () => {
 		clearTimeout(timer);
@@ -38,7 +34,6 @@ export class Tail {
 	private totalBytes = 0;
 	private completedLines = 0;
 	private openLine = false;
-	/** Bytes of the last line. */
 	lastLineBytes = 0;
 
 	append(data: Buffer): void {
@@ -103,12 +98,10 @@ export function formatOutput(tail: Tail, fullOutputPath: string, emptyText = "(n
 	return { text, truncation };
 }
 
-/** `text`, then a blank line and `status`, as Pi's bash tool ends its results. */
 export const appendStatus = (text: string, status: string | undefined) => !status ? text : `${text ? `${text}\n\n` : ""}${status}`;
 
 export type JobStatus = "running" | "completed" | "failed" | "stopped";
 
-/** Why a command was stopped: by the user, its timeout, an environment switch, or the end of the session. */
 export type StopReason = "aborted" | "timeout" | "environment" | "session";
 
 export type BashResultDetails = {
@@ -123,7 +116,6 @@ export type BashResultDetails = {
 /** A background command's start, or the report of its end when a session ended before it did. */
 export type JobRecord = { pgid: number; log: string } & ({ event: "started"; command: string; environment?: string } | { event: "ended" });
 
-/** The first line of a command, marked when it has more. */
 export function titleOf(command: string): string {
 	const [first = "", ...rest] = command.split("\n");
 	return rest.length > 0 ? `${first} …` : first;
@@ -134,7 +126,6 @@ export const ENDINGS: Record<Exclude<StopReason, "timeout" | "session">, string>
 	environment: "Command stopped because the environment changed",
 };
 
-/** A bash command, from its start in the foreground until it ends. */
 export class Job {
 	detached?: Detached;
 	readonly tail = new Tail();
@@ -145,13 +136,11 @@ export class Job {
 	ending?: string;
 	exitCode?: number | null;
 	reason?: StopReason;
-	/** Moved to or started in the background. */
 	background = false;
 	/** Resolves when it started, or fails when it could not start. */
 	started!: Promise<Detached>;
 	/** Resolves when it ended or could not start. */
 	ended!: Promise<void>;
-	/** Receives its output. */
 	onData?: (data: Buffer) => void;
 	/** The bytes of its log it has received. */
 	offset = 0;
@@ -173,7 +162,6 @@ export class Job {
 		return Math.round(((this.endedAt ?? Date.now()) - this.startedAt) / 100) / 10;
 	}
 
-	/** Its output with the truncation notice and its last line, as the model sees them. */
 	result(): { text: string; truncation?: TruncationResult } {
 		const empty = this.reason && this.reason !== "session" ? "" : "(no output)";
 		const output = formatOutput(this.tail, this.detached?.log ?? "", empty);
@@ -183,12 +171,10 @@ export class Job {
 
 const keyOf = (target: Target | undefined) => target ? formatTarget(target) : "local";
 
-/** Bash commands of the session, and the background ones' notifications. */
 export class Jobs {
 	private running = new Set<Job>();
 	private background: Job[] = [];
 	private listeners = new Set<() => void>();
-	/** Set from the end of the session: no more notifications. */
 	private closing = false;
 
 	constructor(private notify: (text: string, details: BashResultDetails) => void, private record: (record: JobRecord) => void) {}
@@ -228,7 +214,6 @@ export class Jobs {
 		return job;
 	}
 
-	/** Stops a running command. */
 	async stop(job: Job, reason: StopReason): Promise<void> {
 		if (job.status !== "running" || job.reason) return;
 		job.reason = reason;
@@ -305,7 +290,6 @@ export class Jobs {
 			await pause(Math.min(wait, deadline - Date.now()), job.client.signal);
 			wait = Math.min(wait * 2, RECONNECT_MAX_MS);
 			if (job.reason || job.client.signal.aborted || Date.now() >= deadline) continue;
-			// An attempt that has not reached the environment by the deadline is given up.
 			const attempt = new AbortController();
 			const timer = setTimeout(() => attempt.abort(), deadline - Date.now()).unref();
 			const onConnect = () => {
@@ -316,7 +300,6 @@ export class Jobs {
 			try {
 				return await watch(job.target, job.detached!, job.offset, { signal: AbortSignal.any([job.client.signal, attempt.signal]), onData, onConnect });
 			} catch {
-				// Retries while the command may still run.
 			} finally {
 				clearTimeout(timer);
 			}
