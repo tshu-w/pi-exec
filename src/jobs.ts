@@ -172,11 +172,17 @@ export class Job {
 	}
 }
 
+export type StartedJob = Job & { detached: Detached };
+
+export function isStarted(job: Job): job is StartedJob {
+	return job.detached !== undefined;
+}
+
 const keyOf = (target: Target | undefined) => target ? formatTarget(target) : "local";
 
 export class Jobs {
 	private running = new Set<Job>();
-	private background: Job[] = [];
+	private background: StartedJob[] = [];
 	private listeners = new Set<() => void>();
 	private closing = false;
 
@@ -197,22 +203,26 @@ export class Jobs {
 			onStart = resolve;
 			job.cancelStart = reject;
 		});
+		const failStart = (error: unknown) => {
+			clearTimeout(job.timer);
+			this.running.delete(job);
+			job.cancelStart(error instanceof Error ? error : new Error(String(error)));
+		};
 		job.ended = launch(target, {
 			...options,
 			signal: job.client.signal,
 			onData,
 			onStart: (detached) => {
-				job.detached = detached;
+				const started = Object.assign(job, { detached });
 				onStart(detached);
-				if (job.reason) void this.kill(job);
+				if (job.reason) void this.kill(started);
 			},
 		})
-			.catch((error: unknown) => job.detached ? this.reattach(job, onData) : Promise.reject(error))
-			.then((ended) => this.finish(job, ended), (error: unknown) => {
-				clearTimeout(job.timer);
-				this.running.delete(job);
-				job.cancelStart(error as Error);
-			});
+			.catch((error: unknown) => isStarted(job) ? this.reattach(job, onData) : Promise.reject(error))
+			.then((ended) => {
+				if (isStarted(job)) this.finish(job, ended);
+				else failStart(new Error("Command ended before starting"));
+			}, failStart);
 		if (timeout !== undefined) job.timer = setTimeout(() => void this.stop(job, "timeout"), timeout * 1000);
 		return job;
 	}
@@ -220,7 +230,7 @@ export class Jobs {
 	async stop(job: Job, reason: StopReason): Promise<void> {
 		if (job.status !== "running" || job.reason) return;
 		job.reason = reason;
-		if (job.detached) return this.kill(job);
+		if (isStarted(job)) return this.kill(job);
 		// Still starting: its caller returns now, a start that arrives later is stopped, and the
 		// client gives up after a while.
 		job.cancelledAtStart = true;
@@ -251,17 +261,17 @@ export class Jobs {
 	}
 
 	/** Moves a running command to the background. */
-	moveToBackground(job: Job): void {
+	moveToBackground(job: StartedJob): void {
 		job.onData = undefined;
 		job.background = true;
 		this.background.push(job);
-		const { pgid, log } = job.detached!;
+		const { pgid, log } = job.detached;
 		this.record({ event: "started", id: job.id, pgid, log, command: job.command, ...(job.target && { environment: formatTarget(job.target) }) });
 		this.changed();
 	}
 
 	/** The background commands of the session, running ones first, then newest first. */
-	list(): Job[] {
+	list(): StartedJob[] {
 		return [...this.background].sort((a, b) => Number(b.status === "running") - Number(a.status === "running") || b.startedAt - a.startedAt);
 	}
 
@@ -275,14 +285,14 @@ export class Jobs {
 		for (const listener of this.listeners) listener();
 	}
 
-	private async kill(job: Job): Promise<void> {
-		await stop(job.target, [job.detached!.pgid]);
+	private async kill(job: StartedJob): Promise<void> {
+		await stop(job.target, [job.detached.pgid]);
 		// A watcher whose connection hangs gives up.
 		setTimeout(() => job.client.abort(), STOP_WAIT_MS).unref();
 	}
 
 	/** Watches a command again after its connection failed, until it ends or its environment stays unreachable for `LOST_AFTER_MS`. */
-	private async reattach(job: Job, onData: (data: Buffer) => void): Promise<Ended> {
+	private async reattach(job: StartedJob, onData: (data: Buffer) => void): Promise<Ended> {
 		let wait = RECONNECT_MS;
 		let lostAt = Date.now();
 		for (;;) {
@@ -301,7 +311,7 @@ export class Jobs {
 				lostAt = Infinity;
 			};
 			try {
-				return await watch(job.target, job.detached!, job.offset, { signal: AbortSignal.any([job.client.signal, attempt.signal]), onData, onConnect });
+				return await watch(job.target, job.detached, job.offset, { signal: AbortSignal.any([job.client.signal, attempt.signal]), onData, onConnect });
 			} catch {
 			} finally {
 				clearTimeout(timer);
@@ -309,13 +319,13 @@ export class Jobs {
 		}
 	}
 
-	private finish(job: Job, { exitCode, lost }: Ended): void {
+	private finish(job: StartedJob, { exitCode, lost }: Ended): void {
 		clearTimeout(job.timer);
 		this.running.delete(job);
 		job.tail.finish();
 		job.endedAt = Date.now();
 		job.exitCode = exitCode;
-		if (job.cancelledAtStart) void removeLog(job.target, job.detached!.log);
+		if (job.cancelledAtStart) void removeLog(job.target, job.detached.log);
 		if (job.reason === "timeout") {
 			job.status = "failed";
 			job.ending = `Command timed out after ${job.timeout} seconds`;
@@ -340,11 +350,11 @@ export class Jobs {
 		const { text, truncation } = job.result();
 		const details: BashResultDetails = {
 			id: job.id,
-			pgid: job.detached!.pgid,
+			pgid: job.detached.pgid,
 			command: job.command,
 			status: job.status,
 			seconds: job.seconds,
-			...(truncation && { truncation, fullOutputPath: job.detached!.log }),
+			...(truncation && { truncation, fullOutputPath: job.detached.log }),
 		};
 		this.notify(
 			`<${MESSAGE_TYPE} pgid="${details.pgid}" status="${details.status}">\nCommand: ${job.title}\nWall time ${details.seconds.toFixed(1)} seconds\nOutput:\n\n${text}\n</${MESSAGE_TYPE}>`,

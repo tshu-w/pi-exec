@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { type AgentToolResult, type BashOperations, createBashToolDefinition, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { removeLog } from "./detached.ts";
-import { appendStatus, ENDINGS, formatOutput, type Job, type Jobs } from "./jobs.ts";
+import { appendStatus, ENDINGS, formatOutput, isStarted, type Job, type Jobs } from "./jobs.ts";
 import type { Target } from "./target.ts";
 
 const MOVED = "pi-exec:moved";
@@ -44,7 +44,7 @@ export function createBashOperations(jobs: Jobs, target: Target | undefined, opt
 				const moved = new Promise<"moved">((resolve) => {
 					if (options.moveAfterMs !== undefined) timer = setTimeout(() => resolve("moved"), options.moveAfterMs);
 				});
-				if (await Promise.race([job.ended, moved]) === "moved" && job.status === "running") {
+				if (await Promise.race([job.ended, moved]) === "moved" && job.status === "running" && isStarted(job)) {
 					jobs.moveToBackground(job);
 					throw new Error(MOVED);
 				}

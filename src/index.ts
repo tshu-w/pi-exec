@@ -96,6 +96,21 @@ function findPersisted(entries: SessionEntry[]): { found: boolean; state: EnvSta
 	return { found: true, state: typeof error === "string" ? { kind: "unavailable", error } : LOCAL };
 }
 
+function parseJobRecord(data: unknown): JobRecord | null {
+	if (typeof data !== "object" || data === null) return null;
+	const event = "event" in data ? data.event : undefined;
+	const pgid = "pgid" in data ? data.pgid : undefined;
+	const log = "log" in data ? data.log : undefined;
+	if (typeof pgid !== "number" || typeof log !== "string") return null;
+	const id = "id" in data && typeof data.id === "string" ? data.id : log;
+	if (event === "ended") return { event: "ended", id, pgid, log };
+	if (event === "started" && "command" in data && typeof data.command === "string") {
+		const environment = "environment" in data && typeof data.environment === "string" ? data.environment : undefined;
+		return { event: "started", id, pgid, log, command: data.command, ...(environment && { environment }) };
+	}
+	return null;
+}
+
 function sshHosts(): string[] {
 	try {
 		const content = fs.readFileSync(path.join(os.homedir(), ".ssh", "config"), "utf-8");
@@ -220,11 +235,13 @@ export default function (pi: ExtensionAPI) {
 	const reportLost = async (ctx: ExtensionContext) => {
 		const lost = new Map<string, JobRecord & { event: "started" }>();
 		for (const entry of ctx.sessionManager.getBranch() as SessionEntry[]) {
-			if (entry.type === "custom_message" && entry.customType === MESSAGE_TYPE && entry.details) {
-				const { id, pgid, command } = entry.details as Partial<BashResultDetails>;
+			if (entry.type === "custom_message" && entry.customType === MESSAGE_TYPE && typeof entry.details === "object" && entry.details !== null) {
+				const id = "id" in entry.details && typeof entry.details.id === "string" ? entry.details.id : undefined;
 				if (id) {
 					lost.delete(id);
 				} else {
+					const pgid = "pgid" in entry.details && typeof entry.details.pgid === "number" ? entry.details.pgid : undefined;
+					const command = "command" in entry.details && typeof entry.details.command === "string" ? entry.details.command : undefined;
 					for (const [key, record] of lost) {
 						if (record.pgid !== pgid || record.command !== command) continue;
 						lost.delete(key);
@@ -233,10 +250,10 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 			if (entry.type !== "custom" || entry.customType !== JOB_ENTRY_TYPE) continue;
-			const record = entry.data as JobRecord;
-			const key = record.id ?? record.log;
-			if (record.event === "started") lost.set(key, record);
-			else lost.delete(key);
+			const record = parseJobRecord(entry.data);
+			if (!record) continue;
+			if (record.event === "started") lost.set(record.id, record);
+			else lost.delete(record.id);
 		}
 		if (lost.size === 0) return;
 		const results = await Promise.all([...lost.values()].map(async ({ pgid, log, command, environment }) => {
@@ -245,7 +262,7 @@ export default function (pi: ExtensionAPI) {
 			return `<${MESSAGE_TYPE} pgid="${pgid}" status="stopped">\nCommand: ${titleOf(command)}\n${LOST_RESULT}${kept ? `\nFull output: ${log}` : ""}\n</${MESSAGE_TYPE}>`;
 		}));
 		pi.sendMessage({ customType: MESSAGE_TYPE, content: results.join("\n\n"), display: true }, { deliverAs: "steer", triggerTurn: false });
-		for (const { id, pgid, log } of lost.values()) pi.appendEntry<JobRecord>(JOB_ENTRY_TYPE, { event: "ended", id: id ?? log, pgid, log });
+		for (const { id, pgid, log } of lost.values()) pi.appendEntry<JobRecord>(JOB_ENTRY_TYPE, { event: "ended", id, pgid, log });
 	};
 
 	const base = {

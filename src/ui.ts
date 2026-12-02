@@ -5,6 +5,7 @@ import {
 	type ExtensionAPI,
 	type ExtensionContext,
 	getSelectListTheme,
+	type KeybindingsManager,
 	keyHint,
 	keyText,
 	type Theme,
@@ -18,7 +19,6 @@ import {
 	type Focusable,
 	fuzzyFilter,
 	Input,
-	type KeybindingsManager,
 	type SelectItem,
 	SelectList,
 	Spacer,
@@ -30,7 +30,7 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
-import { type BashResultDetails, type Job, type Jobs, MESSAGE_TYPE, titleOf } from "./jobs.ts";
+import { type BashResultDetails, type Jobs, MESSAGE_TYPE, type StartedJob, titleOf } from "./jobs.ts";
 
 const WIDGET_KEY = "pi-exec";
 const PREVIEW_LINES = 5;
@@ -146,12 +146,12 @@ class JobViewer implements Component, Focusable {
 		private theme: Theme,
 		private keys: KeybindingsManager,
 		private jobs: Jobs,
-		private job: Job,
+		private job: StartedJob,
 		definition: BashDefinition,
 		cwd: string,
 		private done: () => void,
 	) {
-		this.tool = new ToolExecutionComponent("bash", `job-${job.detached!.pgid}`, { command: job.command }, { showImages: false }, definition, tui, cwd);
+		this.tool = new ToolExecutionComponent("bash", `job-${job.detached.pgid}`, { command: job.command }, { showImages: false }, definition, tui, cwd);
 		// Times the command from its start.
 		Object.assign(timerOf(this.tool), { startedAt: job.startedAt });
 		this.tool.markExecutionStarted();
@@ -167,9 +167,9 @@ class JobViewer implements Component, Focusable {
 
 	handleInput(data: string): void {
 		const lines = scrollKey(this.keys, data, Math.max(1, this.tui.terminal.rows - 4));
-		if (this.keys.matches(data, "app.clear" as never)) return this.done();
-		if (this.keys.matches(data, "app.interrupt" as never)) void this.jobs.stop(this.job, "aborted");
-		else if (this.keys.matches(data, "app.tools.expand" as never)) {
+		if (this.keys.matches(data, "app.clear")) return this.done();
+		if (this.keys.matches(data, "app.interrupt")) void this.jobs.stop(this.job, "aborted");
+		else if (this.keys.matches(data, "app.tools.expand")) {
 			this.expanded = !this.expanded;
 			this.tool.setExpanded(this.expanded);
 		} else if (lines !== undefined) this.scroll = Math.max(0, this.scroll + lines);
@@ -207,7 +207,7 @@ class JobViewer implements Component, Focusable {
 	}
 
 	private sync(): void {
-		const log = this.job.detached!.log;
+		const log = this.job.detached.log;
 		if (this.job.status === "running") {
 			const truncation = this.job.tail.snapshot();
 			this.tool.updateResult({

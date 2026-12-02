@@ -1,11 +1,28 @@
 import { posix } from "node:path";
-import { DEFAULT_MAX_BYTES, formatSize, truncateHead, truncateLine } from "@earendil-works/pi-coding-agent";
+import { DEFAULT_MAX_BYTES, formatSize, type GrepToolDetails, truncateHead, truncateLine } from "@earendil-works/pi-coding-agent";
 import { run, shellQuote } from "./exec.ts";
 import type { Target } from "./target.ts";
 
 const DEFAULT_LIMIT = 100;
 const NO_RG = 90;
 const NOT_FOUND = 91;
+
+type RgLine = { type: "match" | "context"; file: string; line: number; text: string };
+
+function parseRgLine(event: unknown): RgLine | null {
+	if (typeof event !== "object" || event === null) return null;
+	const type = "type" in event ? event.type : undefined;
+	if (type !== "match" && type !== "context") return null;
+	const data = "data" in event ? event.data : undefined;
+	if (typeof data !== "object" || data === null) return null;
+	const pathObj = "path" in data ? data.path : undefined;
+	const file = typeof pathObj === "object" && pathObj !== null && "text" in pathObj ? pathObj.text : undefined;
+	const line = "line_number" in data ? data.line_number : undefined;
+	const linesObj = "lines" in data ? data.lines : undefined;
+	const text = typeof linesObj === "object" && linesObj !== null && "text" in linesObj ? linesObj.text : undefined;
+	if (typeof file !== "string" || !file || typeof line !== "number" || typeof text !== "string") return null;
+	return { type, file, line, text };
+}
 
 export type GrepParams = {
 	pattern: string;
@@ -65,27 +82,25 @@ export async function grep(target: Target, searchPath: string, params: GrepParam
 			isDirectory = line === "d";
 			return;
 		}
-		let event: any;
+		let event: unknown;
 		try {
 			event = JSON.parse(line);
 		} catch {
 			return;
 		}
-		const file = event.data?.path?.text;
-		const number = event.data?.line_number;
-		const text = event.data?.lines?.text;
-		const isLine = (event.type === "match" || event.type === "context") && file && typeof number === "number" && typeof text === "string";
+		const parsed = parseRgLine(event);
 		if (limitReached) {
 			// After the last match, keep its trailing context only.
-			if (isLine && event.type === "context" && file === lastMatch!.path && number <= lastMatch!.line + context) push(file, number, text, false);
-			else stop.abort();
+			if (parsed && parsed.type === "context" && parsed.file === lastMatch!.path && parsed.line <= lastMatch!.line + context) {
+				push(parsed.file, parsed.line, parsed.text, false);
+			} else stop.abort();
 			return;
 		}
-		if (!isLine) return;
-		push(file, number, text, event.type === "match");
-		if (event.type !== "match") return;
+		if (!parsed) return;
+		push(parsed.file, parsed.line, parsed.text, parsed.type === "match");
+		if (parsed.type !== "match") return;
 		matchCount++;
-		lastMatch = { path: file, line: number };
+		lastMatch = { path: parsed.file, line: parsed.line };
 		if (matchCount >= limit) {
 			limitReached = true;
 			if (!context) stop.abort();
@@ -120,7 +135,7 @@ export async function grep(target: Target, searchPath: string, params: GrepParam
 
 	const truncation = truncateHead(lines.join("\n"), { maxLines: Number.MAX_SAFE_INTEGER });
 	let output = truncation.content;
-	const details: Record<string, unknown> = {};
+	const details: GrepToolDetails = {};
 	const notices: string[] = [];
 	if (limitReached) {
 		notices.push(`${limit} matches limit reached. Use limit=${limit * 2} for more, or refine pattern`);
