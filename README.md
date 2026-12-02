@@ -1,7 +1,7 @@
 # Pi Exec
 
-Pi Exec runs Pi's tools in a Docker container or on an SSH host, while Pi
-itself stays local, and runs long commands in the background.
+Pi Exec runs Pi's tools in a Docker container or on an SSH host while Pi
+stays local. It also runs long commands in the background.
 
 ```bash
 pi install git:github.com/tshu-w/pi-exec
@@ -18,16 +18,17 @@ Without a path, the working directory is the user's home. In a session,
 `/env` shows the current environment, `/env <environment>` switches, and
 `/env off` returns to local execution.
 
-Built-in tools and user `!` commands run in the environment, and paths are
-paths there. Project context files such as `AGENTS.md` are read from the
-environment. The environment is saved with the session. If `--env` cannot be
-reached, tools fail instead of running locally. Agents that
+Built-in tools and user `!` commands run in the environment, and paths
+resolve there. Pi Exec reads project context files such as `AGENTS.md` from
+the environment and saves the environment with the session. If `--env` is
+unreachable, tools fail instead of running locally. Agents that
 [pi-agents](https://github.com/tshu-w/pi-agents) creates run in the same
-environment, with their `cwd` a path there, and cannot be disowned.
+environment and cannot be disowned. Their `cwd` is a path in that
+environment.
 
-A `bash` command still running after `backgroundAfterSecs` moves to the
-background, and the model is notified when it ends. `/jobs` lists them. See
-[docs/BACKGROUND.md](docs/BACKGROUND.md).
+Pi Exec moves a `bash` command to the background if it is still running after
+`backgroundAfterSecs` and notifies the model when it ends. `/jobs` lists
+background commands. See [docs/BACKGROUND.md](docs/BACKGROUND.md).
 
 ## Configuration
 
@@ -39,8 +40,8 @@ In Pi's `settings.json`:
 
 ## Requirements
 
-The environment needs POSIX `sh`, and `setsid` or `perl`; grep also needs
-`rg`. Locally, `docker` or `ssh`.
+The environment needs POSIX `sh`, and `setsid` or `perl`. The `grep` tool
+also needs `rg`. The local machine needs `docker` or `ssh`.
 
 ## Development
 
@@ -50,8 +51,8 @@ npm run typecheck
 npm test
 ```
 
-Tests use an `alpine:3` container and `ssh localhost` (`PI_EXEC_TEST_SSH`
-sets another host), and skip what is unavailable.
+Tests use an `alpine:3` container and `ssh localhost`, and skip what is
+unavailable. Set `PI_EXEC_TEST_SSH` to use another SSH host.
 
 ## License
 
