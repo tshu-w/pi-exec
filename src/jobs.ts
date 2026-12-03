@@ -47,7 +47,8 @@ export class Tail {
 
 	snapshot(): TruncationResult {
 		const firstNewline = this.startsAtLine ? -1 : this.text.indexOf("\n");
-		const tail = truncateTail(firstNewline === -1 ? this.text : this.text.slice(firstNewline + 1), { maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES });
+		const candidate = firstNewline === -1 ? this.text : this.text.slice(firstNewline + 1);
+		const tail = truncateTail(candidate || this.text, { maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES });
 		const totalLines = this.completedLines + (this.openLine ? 1 : 0);
 		const truncated = totalLines > DEFAULT_MAX_LINES || this.totalBytes > DEFAULT_MAX_BYTES;
 		const truncatedBy = truncated ? (tail.truncatedBy ?? (this.totalBytes > DEFAULT_MAX_BYTES ? "bytes" : "lines")) : null;
@@ -71,14 +72,21 @@ export class Tail {
 		}
 		const lastNewline = text.lastIndexOf("\n");
 		if (lastNewline === -1) {
-			this.lastLineBytes += bytes;
+			this.lastLineBytes = (this.openLine ? this.lastLineBytes : 0) + bytes;
 			this.openLine = true;
 			return;
 		}
-		this.completedLines += text.split("\n").length - 1;
-		const rest = text.slice(lastNewline + 1);
-		this.lastLineBytes = Buffer.byteLength(rest);
-		this.openLine = rest.length > 0;
+		const lines = text.split("\n");
+		this.completedLines += lines.length - 1;
+		const rest = lines[lines.length - 1]!;
+		if (rest.length > 0) {
+			this.lastLineBytes = Buffer.byteLength(rest);
+			this.openLine = true;
+		} else {
+			const finishedBytes = Buffer.byteLength(lines[lines.length - 2]!);
+			this.lastLineBytes = lines.length === 2 && this.openLine ? this.lastLineBytes + finishedBytes : finishedBytes;
+			this.openLine = false;
+		}
 	}
 }
 

@@ -36,6 +36,7 @@ export type GrepParams = {
 
 /** Runs rg in the environment and formats its matches like Pi's grep tool. */
 export async function grep(target: Target, searchPath: string, params: GrepParams, signal?: AbortSignal) {
+	if (signal?.aborted) throw new Error("Operation aborted");
 	const context = params.context && params.context > 0 ? params.context : 0;
 	const limit = Math.max(1, params.limit ?? DEFAULT_LIMIT);
 	const args = ["--json", "--line-number", "--color=never", "--hidden"];

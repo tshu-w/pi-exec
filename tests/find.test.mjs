@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
+import childProcess, { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createFindOperations } from "../src/files.ts";
 
@@ -92,4 +95,44 @@ test("find propagates external cancellation even with a partial UTF-8 path buffe
 test("find propagates nonzero exit before the match limit", async (t) => {
 	mockStdout(t, byteChunks("src/中文.ts\0"), { code: 7 });
 	await assert.rejects(createFindOperations({ target }).glob("*.ts", root, { limit: 20 }), /ssh exited with code 7/);
+});
+
+test("find rejects pre-aborted signal without spawning", async (t) => {
+	const spawn = t.mock.method(childProcess, "spawn", () => { throw new Error("should not spawn"); });
+	syncBuiltinESMExports();
+	t.after(() => {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	});
+	const controller = new AbortController();
+	controller.abort();
+	await assert.rejects(createFindOperations({ target, signal: controller.signal }).glob("*.ts", root, { limit: 20 }), { message: "Operation aborted" });
+	assert.equal(spawn.mock.callCount(), 0);
+});
+
+test("find excludes unstaged deleted files in a git work tree", async (t) => {
+	const repo = mkdtempSync(join(tmpdir(), "pi-exec-find-git-"));
+	execFileSync("git", ["init", "-q"], { cwd: repo });
+	execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo });
+	execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
+	writeFileSync(join(repo, "keep.txt"), "keep\n");
+	writeFileSync(join(repo, "gone.txt"), "gone\n");
+	execFileSync("git", ["add", "keep.txt", "gone.txt"], { cwd: repo });
+	execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repo });
+	unlinkSync(join(repo, "gone.txt"));
+	writeFileSync(join(repo, "untracked.txt"), "new\n");
+
+	const realSpawn = childProcess.spawn;
+	t.mock.method(childProcess, "spawn", (_file, args, options) => realSpawn("sh", ["-c", args[args.length - 1]], options));
+	syncBuiltinESMExports();
+	t.after(() => {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	});
+
+	const files = await createFindOperations({ target }).glob("*.txt", repo, { limit: 20 });
+	assert.deepEqual(files.sort(), ["keep.txt", "untracked.txt"]);
+
+	writeFileSync(join(repo, ".git", "index"), "corrupt");
+	await assert.rejects(createFindOperations({ target }).glob("*.txt", repo, { limit: 20 }), /index|bad signature|exited with code/);
 });

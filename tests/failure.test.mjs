@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import { existsSync, mkdtempSync, statSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { launch } from "../src/detached.ts";
 import { createWriteOperations } from "../src/files.ts";
 import { parseEnvironment } from "../src/target.ts";
 
@@ -82,4 +84,103 @@ test("writeFile respects remote umask for new files and ssh passes --", async (t
 	assert.equal(seen[0].file, "ssh");
 	assert.equal(seen[0].args[0], "--");
 	assert.equal(seen[0].args[1], "fake");
+});
+
+test("writeFile rejects directories without polluting them and preserves symlinks", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "pi-exec-write-"));
+	const realSpawn = childProcess.spawn;
+	t.mock.method(childProcess, "spawn", (_file, args, options) => realSpawn("sh", ["-c", args[args.length - 1]], options));
+	syncBuiltinESMExports();
+	t.after(() => {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	});
+
+	const ops = createWriteOperations({ target: { backend: "ssh", host: "fake" } });
+	const subdir = join(dir, "sub");
+	mkdirSync(subdir);
+	await assert.rejects(ops.writeFile(subdir, "nope"), /EISDIR/);
+	assert.deepEqual(readdirSync(subdir), []);
+
+	const dirLink = join(dir, "sub-link");
+	symlinkSync(subdir, dirLink);
+	await assert.rejects(ops.writeFile(dirLink, "nope"), /EISDIR/);
+	assert.deepEqual(readdirSync(subdir), []);
+
+	const realFile = join(dir, "real.txt");
+	writeFileSync(realFile, "old");
+	chmodSync(realFile, 0o640);
+	const fileLink = join(dir, "link.txt");
+	symlinkSync("real.txt", fileLink);
+	await ops.writeFile(fileLink, "new");
+	assert.equal(lstatSync(fileLink).isSymbolicLink(), true);
+	assert.equal(readFileSync(realFile, "utf8"), "new");
+	assert.equal(statSync(realFile).mode & 0o777, 0o640);
+
+	const newlineTarget = join(dir, "trailing\n");
+	writeFileSync(newlineTarget, "before");
+	const newlineLink = join(dir, "newline-link");
+	symlinkSync("trailing\n", newlineLink);
+	await ops.writeFile(newlineLink, "after");
+	assert.equal(readFileSync(newlineTarget, "utf8"), "after");
+	assert.equal(existsSync(join(dir, "trailing")), false);
+});
+
+test("launch detects nocwd even when ssh prints a warning banner on stderr", async (t) => {
+	t.mock.method(childProcess, "spawn", () => {
+		const child = new EventEmitter();
+		child.stdout = new EventEmitter();
+		child.stderr = new EventEmitter();
+		child.kill = () => true;
+		queueMicrotask(() => {
+			child.stderr.emit("data", Buffer.from("Warning: Permanently added 'fake' (ED25519) to the list of known hosts.\nnocwd\n"));
+			child.emit("close", 1);
+		});
+		return child;
+	});
+	syncBuiltinESMExports();
+	t.after(() => {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	});
+
+	await assert.rejects(
+		launch({ backend: "ssh", host: "fake" }, { command: "true", cwd: "/missing", onStart: () => {}, onData: () => {} }),
+		{ message: "nocwd" },
+	);
+});
+
+test("remote grep strips a leading @ from path", async (t) => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-grep-at-"));
+	const seen = [];
+	t.mock.method(childProcess, "spawn", (_file, args) => {
+		seen.push(args[args.length - 1]);
+		const child = new EventEmitter();
+		child.stdout = new EventEmitter();
+		child.stderr = new EventEmitter();
+		child.kill = () => true;
+		const match = JSON.stringify({ type: "match", data: { path: { text: "/work/sub/a.txt" }, line_number: 1, lines: { text: "hit\n" } } });
+		queueMicrotask(() => {
+			child.stdout.emit("data", Buffer.from(`d\n${match}\n`));
+			child.emit("close", 0);
+		});
+		return child;
+	});
+	syncBuiltinESMExports();
+	t.after(() => {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	});
+
+	const manager = pi.SessionManager.create(cwd, join(cwd, "sessions"));
+	manager.appendCustomEntry("env-state", { environment: "ssh:fake:/work", home: "/root" });
+	const session = await createSession({ cwd, sessionManager: manager, route: () => ai.fauxAssistantMessage("ok"), tools: ["grep"] });
+	try {
+		const result = await callTool(session, "grep", { pattern: "hit", path: "@sub" });
+		assert.equal(result.content[0].text, "a.txt:1: hit");
+		assert.match(seen[0], /\/work\/sub/);
+		assert.doesNotMatch(seen[0], /\/work\/@sub/);
+	} finally {
+		session.dispose();
+	}
 });

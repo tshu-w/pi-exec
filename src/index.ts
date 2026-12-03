@@ -357,7 +357,7 @@ export default function (pi: ExtensionAPI) {
 		async execute(id, params, signal, onUpdate, ctx) {
 			const env = current();
 			if (!env) return createGrepToolDefinition(ctx.cwd).execute(id, params, signal, onUpdate, ctx);
-			const searchPath = path.posix.resolve(env.cwd, expandHome(params.path || ".", env.home));
+			const searchPath = path.posix.resolve(env.cwd, expandHome((params.path || ".").replace(/^@/, "") || ".", env.home));
 			return grep(env.target, searchPath, params, signal);
 		},
 	});

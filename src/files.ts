@@ -46,7 +46,13 @@ export function createWriteOperations({ target, signal }: Ops): WriteOperations 
 		writeFile: async (path, content) => {
 			const expectedBytes = Buffer.byteLength(content);
 			const script =
-				`set -eu; target=${shellQuote(path)}; tmp=$(mktemp "\${target}.XXXXXX"); ` +
+				`set -eu; target=${shellQuote(path)}; ` +
+				`n=0; while [ -L "$target" ] && [ "$n" -lt 40 ]; do n=$((n + 1)); ` +
+				`link=$(readlink "$target" && printf x); link=\${link%x}; link=\${link%?}; ` +
+				`case "$link" in /*) target=$link;; *) case "$target" in */*) target=\${target%/*}/$link;; *) target=$link;; esac;; esac; done; ` +
+				`if [ -L "$target" ]; then printf 'ELOOP: too many symbolic links encountered, open %s\\n' "$target" >&2; exit 1; fi; ` +
+				`if [ -d "$target" ]; then printf 'EISDIR: illegal operation on a directory, open %s\\n' "$target" >&2; exit 1; fi; ` +
+				`tmp=$(mktemp "\${target}.XXXXXX"); ` +
 				`trap 'rm -f "$tmp"' EXIT HUP INT TERM; cat > "$tmp"; ` +
 				`actual=$(wc -c < "$tmp"); ` +
 				`if [ "$actual" -ne ${expectedBytes} ]; then ` +
@@ -149,6 +155,7 @@ export function createFindOperations({ target, signal }: Ops): FindOperations {
 	return {
 		exists: async (path) => (await exec(target, kindScript(path), { signal })).toString().trim() !== "",
 		glob: async (pattern, root, { limit }) => {
+			if (signal?.aborted) throw new Error("Operation aborted");
 			// As Pi's find: a pattern without a slash matches file names, and one with a slash paths, relative to the
 			// search directory unless absolute; an all-lowercase pattern ignores case.
 			pattern = pattern.replace(/^(?:\.\/)+/, "");
@@ -164,7 +171,8 @@ export function createFindOperations({ target, signal }: Ops): FindOperations {
 			const script =
 				`cd -- ${shellQuote(root)} || exit 1; ` +
 				`if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then ` +
-				`git ls-files -z --cached --others --exclude-standard; ` +
+				`(git ls-files -z --cached --others --exclude-standard || printf '/\\0') | ` +
+				`xargs -0 sh -c 'for f; do [ "$f" = / ] && exit 1; if [ -e "$f" ] || [ -L "$f" ]; then printf "%s\\0" "$f"; fi; done' _; ` +
 				`else find . \\( -name .git -o -name node_modules \\) -prune -o ! -type d -print0; fi`;
 			const results: string[] = [];
 			const stop = new AbortController();

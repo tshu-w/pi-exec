@@ -124,3 +124,20 @@ test("reportLost matches jobs by id when pgid and command collide", async () => 
 		session.dispose();
 	}
 });
+
+test("oversized single line ending with newline keeps tail bytes and valid line range", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-oversized-line-"));
+	const session = await start(cwd);
+	try {
+		await callTool(session, "bash", { command: `perl -e 'print "a" x 210000, "\\n"'`, background: true });
+		const [message] = await notifications(session, 1);
+		const output = textOf(message.content);
+		assert.ok(output.includes(`\n\n${"a".repeat(50 * 1024)}\n\n`));
+		assert.match(output, /\[Showing last 50\.0KB of line 1 \(line is 205\.1KB\)\. Full output: .+\]\n<\/bash-result>$/);
+		assert.equal(message.details.truncation.totalLines, 1);
+		assert.equal(message.details.truncation.outputLines, 1);
+		assert.equal(message.details.truncation.lastLinePartial, true);
+	} finally {
+		session.dispose();
+	}
+});

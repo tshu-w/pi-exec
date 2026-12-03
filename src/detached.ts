@@ -84,7 +84,7 @@ async function follow(target: Target | undefined, script: string, options: { env
 		if (started) void run(target, `rm -f ${shellQuote(statusPath(started.log))}`, { timeoutMs: 10_000 }).catch(() => {});
 		return { exitCode: end[1] ? Number(end[1]) : null };
 	}
-	if (stderr.startsWith("nocwd\n")) throw new Error("nocwd");
+	if (/^nocwd$/m.test(stderr)) throw new Error("nocwd");
 	const message = stderr.replace(/^start .*\n/m, "").trim();
 	throw new Error(message || `${target?.backend ?? "sh"} exited with code ${code}`);
 }

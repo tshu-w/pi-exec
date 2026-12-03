@@ -40,3 +40,16 @@ test("grep preserves UTF-8 in errors when stderr splits every byte", async (t) =
 	mockOutput(t, { stdout: "d\n", stderr: "rg: 正则表达式错误\n", code: 2 });
 	await assert.rejects(grep(target, "/work", { pattern: "(" }), { message: "rg: 正则表达式错误" });
 });
+
+test("grep rejects pre-aborted signal without spawning", async (t) => {
+	const spawn = t.mock.method(childProcess, "spawn", () => { throw new Error("should not spawn"); });
+	syncBuiltinESMExports();
+	t.after(() => {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	});
+	const controller = new AbortController();
+	controller.abort();
+	await assert.rejects(grep(target, "/work", { pattern: "x" }, controller.signal), { message: "Operation aborted" });
+	assert.equal(spawn.mock.callCount(), 0);
+});
