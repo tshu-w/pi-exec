@@ -1,4 +1,4 @@
-# Background Commands
+# Background commands
 
 A `bash` command runs in the foreground or the background, locally, in a Docker container, or on an SSH host. In the background, the tool call returns at once, and the model gets the result in a notification when the command ends.
 
@@ -6,7 +6,7 @@ A `bash` command runs in the foreground or the background, locally, in a Docker 
 
 ### `bash`
 
-description:
+#### `description`
 
 Pi's `bash` description, followed by:
 
@@ -14,16 +14,16 @@ Pi's `bash` description, followed by:
 When a background command ends, you receive a notification with the result.
 ```
 
-promptGuidelines:
+#### `promptGuidelines`
 
 Pi's `bash` guidelines, followed by:
 
 - Use `background=true` for servers, watchers, and other commands that do not exit on their own; to check whether one is ready or has failed, read its `Full output` file. Do not poll a background command for its end.
 
-parameters:
+#### `parameters`
 
 - `command` and `timeout`: as in Pi's `bash`.
-- `background`: Whether to return at once and run the command in the background (default: false)
+- `background`: whether to return at once and run the command in the background (default: `false`).
 
 ## 2. Moving to the background
 
@@ -66,19 +66,19 @@ Command exited with code 1
 
 `Command` is the first line, followed by ` …` if there are more. The output is truncated as in Pi's `bash`.
 
-`status` and the last line:
+Each `status` maps to a last line:
 
 - `completed`: none.
 - `failed`: `Command exited with code N`, `Command timed out after N seconds`, `Command terminated without an exit code`, or `Command lost because the environment became unreachable`.
-- `stopped`: `Command aborted` (stopped in `/jobs`) or `Command stopped because the environment changed` (§6).
+- `stopped`: `Command aborted` (stopped in `/jobs`) or `Command stopped because the environment changed` ([Environment switch and session end](#6-environment-switch-and-session-end)).
 
-Details: `{ id, pgid, command, status, seconds }`, plus `truncation` and `fullOutputPath` when the output was truncated.
+Notification details are `{ id, pgid, command, status, seconds }`, plus `truncation` and `fullOutputPath` when the output was truncated.
 
 ## 5. User interface
 
 A moved or started command's tool call shows `$ <command>` and, in place of the duration, a muted `Moved to the background · <log>` or `Started · <log>`.
 
-A notification shows a header like `$ npm run build  failed  5m 12s`, then the last 5 output lines (`ctrl+o` expands), Pi's truncation warning when truncated, and the last line, as in Pi's `bash`.
+A notification shows a header like `$ npm run build  failed  5m 12s`, then the last 5 output lines (`Ctrl+O` expands), Pi's truncation warning when truncated, and the last line, as in Pi's `bash`.
 
 While background commands run, a line shows above the editor:
 
@@ -87,15 +87,15 @@ While background commands run, a line shows above the editor:
 2 commands running · /jobs to view
 ```
 
-`/jobs` opens a filterable list titled `Background commands` of the session's background commands, ended ones included, with rows `$ <command>  <state>  <time>`. Enter shows a command as its tool call would, live from the last 2000 lines or 50KB of its log. Esc stops it without confirmation (`Command aborted`); Ctrl+C goes back.
+`/jobs` opens a filterable list titled **Background commands** of the session's background commands, ended ones included, with rows `$ <command>  <status>  <time>`. `Enter` shows a command as its tool call would, live from the last 2000 lines or 50 KB of its log. `Esc` stops it without confirmation (`Command aborted`); `Ctrl+C` goes back.
 
 ## 6. Environment switch and session end
 
 `/env` stops the commands in the environment left; a foreground one ends with `Command stopped because the environment changed`. Leaving the session stops all background commands without notifications; commands in an unreachable environment keep running.
 
-The session records each command moved to the background. When the session starts again, the commands of its branch without a notification in the session, stopped by a session end or left by a Pi process that exited, are reported in one notification that does not start a turn, and are then recorded as reported:
+The session records each background command. When the session starts again, Pi Exec finds every recorded background command in the current branch that has no notification yet, whether stopped by a session end or left by an exited Pi process. It reports them in one notification without starting a turn, then records them as reported:
 
-```
+```text
 <bash-result pgid="<pgid>" status="stopped">
 Command: <command>
 The session ended before this command did.
