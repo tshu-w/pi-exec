@@ -387,11 +387,15 @@ export default function (pi: ExtensionAPI) {
 	pi.registerCommand("env", {
 		description: "Show or switch the execution environment. Use `/env off` to return to local execution.",
 		getArgumentCompletions: (prefix): AutocompleteItem[] | null => {
+			const trimmed = prefix.trim();
 			const items: AutocompleteItem[] = [{ value: "off", label: "off", description: "Return to local execution" }];
 			if (envState.kind === "remote") items.push({ value: formatEnvironment(envState.env), label: formatTarget(envState.env.target), description: `Current environment (${envState.env.cwd})` });
-			for (const name of runningContainers()) items.push({ value: `docker:${name}`, label: `docker:${name}`, description: "Running container" });
-			for (const host of sshHosts()) items.push({ value: `ssh:${host}`, label: `ssh:${host}`, description: "Host from ~/.ssh/config" });
-			const trimmed = prefix.trim();
+			if ("docker:".startsWith(trimmed) || trimmed.startsWith("docker:")) {
+				for (const name of runningContainers()) items.push({ value: `docker:${name}`, label: `docker:${name}`, description: "Running container" });
+			}
+			if ("ssh:".startsWith(trimmed) || trimmed.startsWith("ssh:")) {
+				for (const host of sshHosts()) items.push({ value: `ssh:${host}`, label: `ssh:${host}`, description: "Host from ~/.ssh/config" });
+			}
 			const unique = items.filter((item, index) => items.findIndex((other) => other.value === item.value) === index);
 			const filtered = unique.filter((item) => !trimmed || item.value.startsWith(trimmed));
 			return filtered.length > 0 ? filtered : null;

@@ -8,14 +8,14 @@ import { grep } from "../src/grep.ts";
 const target = { backend: "ssh", host: "unused.invalid" };
 const byteChunks = (text) => Array.from(Buffer.from(text), (byte) => Buffer.from([byte]));
 
-function mockOutput(t, { stdout = "", stderr = "", code = 0 }) {
+function mockOutput(t, { stdout = "", stdoutChunks = byteChunks(stdout), stderr = "", code = 0 }) {
 	t.mock.method(childProcess, "spawn", () => {
 		const child = new EventEmitter();
 		child.stdout = new EventEmitter();
 		child.stderr = new EventEmitter();
 		child.kill = () => true;
 		queueMicrotask(() => {
-			for (const chunk of byteChunks(stdout)) child.stdout.emit("data", chunk);
+			for (const chunk of stdoutChunks) child.stdout.emit("data", chunk);
 			for (const chunk of byteChunks(stderr)) child.stderr.emit("data", chunk);
 			child.emit("close", code);
 		});
@@ -34,6 +34,15 @@ test("grep preserves UTF-8 when stdout splits every byte", async (t) => {
 	mockOutput(t, { stdout: `d\n${match("/work/中文.ts", 1, "你好 café")}\n${match("/work/😀.ts", 2, "世界")}` });
 	const result = await grep(target, "/work", { pattern: "x" });
 	assert.equal(result.content[0].text, "中文.ts:1: 你好 café\n😀.ts:2: 世界");
+});
+
+test("grep joins a fragmented record before processing other records in the same chunk", async (t) => {
+	const first = match("/work/src/a.ts", 1, "one");
+	const last = match("/work/src/b.ts", 3, "three");
+	mockOutput(t, { stdoutChunks: ["d\n", first.slice(0, 10), first.slice(10, 20),
+		`${first.slice(20)}\n${match("/work/src/a.ts", 2, "two")}\n${last.slice(0, 10)}`, last.slice(10)].map((text) => Buffer.from(text)) });
+	const result = await grep(target, "/work", { pattern: "x" });
+	assert.equal(result.content[0].text, "src/a.ts:1: one\nsrc/a.ts:2: two\nsrc/b.ts:3: three");
 });
 
 test("grep preserves UTF-8 in errors when stderr splits every byte", async (t) => {

@@ -188,10 +188,13 @@ export function isStarted(job: Job): job is StartedJob {
 
 const keyOf = (target: Target | undefined) => target ? formatTarget(target) : "local";
 
+type JobChange = "status" | "output";
+type JobListener = (change: JobChange, job: Job) => void;
+
 export class Jobs {
 	private running = new Set<Job>();
 	private background: StartedJob[] = [];
-	private listeners = new Set<() => void>();
+	private listeners = new Set<JobListener>();
 	private closing = false;
 
 	constructor(private notify: (text: string, details: BashResultDetails) => void, private record: (record: JobRecord) => void) {}
@@ -204,7 +207,7 @@ export class Jobs {
 			job.offset += data.length;
 			job.tail.append(data);
 			job.onData?.(data);
-			if (job.background) this.changed();
+			if (job.background) this.changed("output", job);
 		};
 		let onStart!: (detached: Detached) => void;
 		job.started = new Promise((resolve, reject) => {
@@ -275,7 +278,7 @@ export class Jobs {
 		this.background.push(job);
 		const { pgid, log } = job.detached;
 		this.record({ event: "started", id: job.id, pgid, log, command: job.command, ...(job.target && { environment: formatTarget(job.target) }) });
-		this.changed();
+		this.changed("status", job);
 	}
 
 	/** The background commands of the session, running ones first, then newest first. */
@@ -284,13 +287,13 @@ export class Jobs {
 	}
 
 	/** Calls `listener` when a background command starts, has output, or ends. */
-	onChange(listener: () => void): () => void {
+	onChange(listener: JobListener): () => void {
 		this.listeners.add(listener);
 		return () => this.listeners.delete(listener);
 	}
 
-	private changed(): void {
-		for (const listener of this.listeners) listener();
+	private changed(change: JobChange, job: Job): void {
+		for (const listener of this.listeners) listener(change, job);
 	}
 
 	private async kill(job: StartedJob): Promise<void> {
@@ -353,7 +356,7 @@ export class Jobs {
 			if (exitCode !== 0) job.ending = `Command exited with code ${exitCode}`;
 		}
 		if (!job.background) return;
-		this.changed();
+		this.changed("status", job);
 		if (this.closing || job.reason === "session") return;
 		const { text, truncation } = job.result();
 		const details: BashResultDetails = {

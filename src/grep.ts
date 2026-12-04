@@ -54,7 +54,7 @@ export async function grep(target: Target, searchPath: string, params: GrepParam
 
 	let isDirectory = false;
 	let header = true;
-	let rest = "";
+	const fragments: string[] = [];
 	let stderr = "";
 	let matchCount = 0;
 	let lastMatch: { path: string; line: number } | undefined;
@@ -113,15 +113,21 @@ export async function grep(target: Target, searchPath: string, params: GrepParam
 		code = await run(target, script, {
 			signal: stop.signal,
 			onStdoutText: (text) => {
-				const items = (rest + text).split("\n");
-				rest = items.pop()!;
+				const items = text.split("\n");
+				const tail = items.pop()!;
+				if (items.length && fragments.length) {
+					fragments.push(items[0]);
+					items[0] = fragments.join("");
+					fragments.length = 0;
+				}
+				if (tail) fragments.push(tail);
 				for (const item of items) if (!stop.signal.aborted) onLine(item);
 			},
 			onStderrText: (text) => {
 				stderr += text;
 			},
 		});
-		if (rest) onLine(rest);
+		if (fragments.length) onLine(fragments.join(""));
 	} catch (error) {
 		if (signal?.aborted || !limitReached) throw signal?.aborted ? new Error("Operation aborted") : error;
 		code = 0;

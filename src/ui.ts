@@ -156,7 +156,8 @@ class JobViewer implements Component, Focusable {
 		Object.assign(timerOf(this.tool), { startedAt: job.startedAt });
 		this.tool.markExecutionStarted();
 		this.sync();
-		this.unsubscribe = jobs.onChange(() => {
+		this.unsubscribe = jobs.onChange((_change, changedJob) => {
+			if (changedJob !== this.job) return;
 			this.pending ??= setTimeout(() => {
 				this.pending = undefined;
 				this.sync();
@@ -301,13 +302,16 @@ export function registerJobsUi(pi: ExtensionAPI, jobs: Jobs, definition: object)
 	});
 
 	const update = () => {
+		if (!ctx?.hasUI) return;
 		const running = jobs.list().filter((job) => job.status === "running").length;
-		if (!ctx?.hasUI || running === shown) return;
+		if (running === shown) return;
 		shown = running;
 		const line = `${running} ${running === 1 ? "command" : "commands"} running · /jobs to view`;
 		ctx.ui.setWidget(WIDGET_KEY, running === 0 ? undefined : (_tui, theme) => new TruncatedText(theme.fg("muted", line), 0, 0));
 	};
-	jobs.onChange(update);
+	jobs.onChange((change) => {
+		if (change === "status") update();
+	});
 
 	pi.registerCommand("jobs", {
 		description: "View background bash commands",
