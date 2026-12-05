@@ -39,8 +39,11 @@ In Pi's `settings.json`:
 
 ## Requirements
 
-The environment needs POSIX `sh`, and `setsid` or `perl`. The `grep` tool
-also needs `rg`. The local machine needs `docker` or `ssh`.
+The environment needs POSIX `sh`, and `setsid` or `perl`. The `grep` and
+`find` tools run `rg` and `fd` there as Pi runs them locally. Without `rg`,
+`grep` uses GNU or BSD `grep -r`, which ignores .gitignore; without `fd`,
+`find` lists the files and skips what git ignores when `git` is there. The
+local machine needs `docker` or `ssh`.
 
 ## Development
 

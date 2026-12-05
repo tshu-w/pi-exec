@@ -358,7 +358,7 @@ export default function (pi: ExtensionAPI) {
 			const env = current();
 			if (!env) return createGrepToolDefinition(ctx.cwd).execute(id, params, signal, onUpdate, ctx);
 			const searchPath = path.posix.resolve(env.cwd, expandHome((params.path || ".").replace(/^@/, "") || ".", env.home));
-			return grep(env.target, searchPath, params, signal);
+			return grep(env.target, searchPath, params, signal, env.cwd);
 		},
 	});
 
@@ -369,7 +369,15 @@ export default function (pi: ExtensionAPI) {
 			const env = current();
 			if (!env) return createFindToolDefinition(ctx.cwd).execute(id, params, signal, onUpdate, ctx);
 			const tool = createFindToolDefinition(env.cwd, { operations: createFindOperations({ target: env.target, signal }) });
-			return tool.execute(id, withPath(params, env), signal, onUpdate, { ...ctx, cwd: env.cwd });
+			const result = await tool.execute(id, withPath(params, env), signal, onUpdate, { ...ctx, cwd: env.cwd });
+			// Pi's notice of the limit for operations lacks the hint its own fd gives.
+			const limit = result.details?.resultLimitReached;
+			const [part] = result.content;
+			if (limit && part?.type === "text") {
+				const end = part.text.lastIndexOf(`\n\n[${limit} results limit reached`) + `\n\n[${limit} results limit reached`.length;
+				part.text = `${part.text.slice(0, end)}. Use limit=${limit * 2} for more, or refine pattern${part.text.slice(end)}`;
+			}
+			return result;
 		},
 	});
 

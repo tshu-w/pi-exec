@@ -161,7 +161,7 @@ test("remote grep strips a leading @ from path", async (t) => {
 		child.kill = () => true;
 		const match = JSON.stringify({ type: "match", data: { path: { text: "/work/sub/a.txt" }, line_number: 1, lines: { text: "hit\n" } } });
 		queueMicrotask(() => {
-			child.stdout.emit("data", Buffer.from(`d\n${match}\n`));
+			child.stdout.emit("data", Buffer.from(`d\nrg\n${match}\n`));
 			child.emit("close", 0);
 		});
 		return child;
