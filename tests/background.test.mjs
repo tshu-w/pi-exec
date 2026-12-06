@@ -71,6 +71,18 @@ test("a long command moves to the background, and its notification follows Pi's 
 	}
 });
 
+test("a command with a timeout stays in the foreground past backgroundAfterSecs", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-timeout-"));
+	const session = await start(cwd);
+	try {
+		const result = await callTool(session, "bash", { command: "sleep 1.5; echo done", timeout: 10 });
+		assert.equal(textOf(result.content).trim(), "done");
+		assert.equal(result.details?.pgid, undefined);
+	} finally {
+		session.dispose();
+	}
+});
+
 test("leaving the session stops background commands, and the next start reports them once", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-background-"));
 	const eventBus = pi.createEventBus();

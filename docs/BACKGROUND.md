@@ -31,7 +31,7 @@ Pi's `bash` guidelines.
 
 ## 2. Moving to the background
 
-A foreground command still running after `backgroundAfterSecs` seconds (under `"pi-exec"` in Pi's settings: a positive number, default 120; any other value means 120) moves to the background. With `background=true`, a command starts there. Its timeout still applies.
+A foreground command without a timeout still running after `backgroundAfterSecs` seconds (under `"pi-exec"` in Pi's settings: a positive number, default 120; any other value means 120) moves to the background; one with a timeout stays in the foreground until it ends or times out. With `background=true`, a command starts in the background, and its timeout still applies.
 
 The results, for a moved and a started command, include no output; details are `{ pgid, fullOutputPath }`, with no `structuredContent`:
 

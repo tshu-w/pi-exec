@@ -25,9 +25,9 @@ specified by `--env` is unreachable, tools fail instead of running locally.
 Agents that [pi-agents](https://github.com/tshu-w/pi-agents) creates run in
 the same environment, resolve `cwd` there, and cannot be disowned.
 
-Pi Exec moves a `bash` command to the background if it is still running after
-`backgroundAfterSecs` and notifies the model when it ends. `/jobs` lists
-background commands. See [docs/BACKGROUND.md](docs/BACKGROUND.md).
+Pi Exec moves a `bash` command without a timeout to the background if it is
+still running after `backgroundAfterSecs` and notifies the model when it ends.
+`/jobs` lists background commands. See [docs/BACKGROUND.md](docs/BACKGROUND.md).
 
 ## Configuration
 
