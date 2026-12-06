@@ -53,8 +53,10 @@ npm run typecheck
 npm test
 ```
 
-Tests use an `alpine:3` container and `ssh localhost`, and skip what is
-unavailable. Set `PI_EXEC_TEST_SSH` to use another SSH host.
+Tests run in an isolated environment with a temporary HOME. The SSH and
+Docker integration tests run only when `PI_EXEC_TEST_SSH` names a host, as
+`localhost`, or `PI_EXEC_TEST_IMAGE` an image, as `alpine:3`; they skip what
+is unavailable.
 
 ## License
 
