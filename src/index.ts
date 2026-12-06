@@ -336,7 +336,7 @@ export default function (pi: ExtensionAPI) {
 			if (params.background && nested) throw new Error("`background` is not available in nested tool calls.");
 			// A command with a timeout stays in the foreground until it ends or times out.
 			const moveAfterMs = params.background ? 0 : nested || params.timeout !== undefined ? undefined : backgroundAfterSecs * 1000;
-			const options = { moveAfterMs, started: params.background, ...(!env && { shell: localShell(), commandPrefix: shellCommandPrefix }) };
+			const options = { moveAfterMs, started: params.background, commandPrefix: shellCommandPrefix, ...(!env && { shell: localShell() }) };
 			return executeBash(jobs, env?.target, env?.cwd ?? ctx.cwd, options, [id, params, signal, onUpdate, env ? { ...ctx, cwd: env.cwd } : ctx]);
 		},
 		renderResult: renderBashResult(base.bash.renderResult!),

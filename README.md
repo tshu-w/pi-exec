@@ -19,8 +19,9 @@ Without a path, the working directory is the user's home. In a session,
 `/env off` returns to local execution.
 
 Built-in tools and user `!` commands run in the environment, and paths
-resolve there. Pi Exec reads project context files such as `AGENTS.md` from
-the environment and saves the environment with the session. If the environment
+resolve there; Pi's `shellCommandPrefix` runs before each command there too.
+Pi Exec reads project context files such as `AGENTS.md` from the environment
+and saves the environment with the session. If the environment
 specified by `--env` is unreachable, tools fail instead of running locally.
 Agents that [pi-agents](https://github.com/tshu-w/pi-agents) creates run in
 the same environment, resolve `cwd` there, and cannot be disowned.
