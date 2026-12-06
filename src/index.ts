@@ -321,13 +321,10 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
+	const describeBash = () => `${base.bash.description.replace("Optionally provide a timeout in seconds.", `$& Without one, a command still running after ${backgroundAfterSecs} seconds moves to the background.`)} When a background command ends, you receive a notification with the result.`;
 	const bash = {
 		...base.bash,
-		description: `${base.bash.description} When a background command ends, you receive a notification with the result.`,
-		promptGuidelines: [
-			...base.bash.promptGuidelines ?? [],
-			"Use `background=true` for servers, watchers, and other commands that do not exit on their own; to check whether one is ready or has failed, read its `Full output` file. Do not poll a background command for its end.",
-		],
+		description: describeBash(),
 		parameters: Type.Object({
 			...base.bash.parameters.properties,
 			background: Type.Optional(Type.Boolean({ description: "Whether to return at once and run the command in the background (default: false)" })),
@@ -447,6 +444,11 @@ export default function (pi: ExtensionAPI) {
 		const seconds = (settings.getSettings() as Record<string, any>)[SETTINGS_KEY]?.backgroundAfterSecs;
 		const valid = typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0;
 		backgroundAfterSecs = valid ? seconds : DEFAULT_BACKGROUND_AFTER_SECS;
+		// The description names the setting's seconds.
+		if (bash.description !== describeBash()) {
+			bash.description = describeBash();
+			pi.registerTool(bash);
+		}
 		jobs.open();
 		ui.start(ctx);
 		await reportLost(ctx);

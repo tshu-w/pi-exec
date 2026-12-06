@@ -20,6 +20,8 @@ test("a long command moves to the background, and its notification follows Pi's 
 	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-background-"));
 	const session = await start(cwd);
 	try {
+		const { description } = session.getAllTools().find((tool) => tool.name === "bash");
+		assert.match(description, /Optionally provide a timeout in seconds\. Without one, a command still running after 1 seconds moves to the background\. When a background command ends, you receive a notification with the result\.$/);
 		const moved = await callTool(session, "bash", { command: "sleep 1.5; seq 1 3000; exit 1" });
 		const { pgid, fullOutputPath } = moved.details;
 		assert.match(fullOutputPath, /\/pi-bash-[^/]+\/output\.log$/);

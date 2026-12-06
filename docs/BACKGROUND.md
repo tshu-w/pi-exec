@@ -8,7 +8,13 @@ A `bash` command runs in the foreground or the background, locally, in a Docker 
 
 #### `description`
 
-Pi's `bash` description, followed by:
+Pi's `bash` description, with this after its `Optionally provide a timeout in seconds.`, where `<N>` is `backgroundAfterSecs` (§2):
+
+```text
+Without one, a command still running after <N> seconds moves to the background.
+```
+
+and at its end:
 
 ```text
 When a background command ends, you receive a notification with the result.
@@ -16,9 +22,7 @@ When a background command ends, you receive a notification with the result.
 
 #### `promptGuidelines`
 
-Pi's `bash` guidelines, followed by:
-
-- Use `background=true` for servers, watchers, and other commands that do not exit on their own; to check whether one is ready or has failed, read its `Full output` file. Do not poll a background command for its end.
+Pi's `bash` guidelines.
 
 #### `parameters`
 
@@ -27,7 +31,7 @@ Pi's `bash` guidelines, followed by:
 
 ## 2. Moving to the background
 
-A foreground command still running after `backgroundAfterSecs` seconds (under `"pi-exec"` in Pi's settings, default 120) moves to the background. With `background=true`, a command starts there. Its timeout still applies.
+A foreground command still running after `backgroundAfterSecs` seconds (under `"pi-exec"` in Pi's settings: a positive number, default 120; any other value means 120) moves to the background. With `background=true`, a command starts there. Its timeout still applies.
 
 The results, for a moved and a started command, include no output; details are `{ pgid, fullOutputPath }`, with no `structuredContent`:
 
