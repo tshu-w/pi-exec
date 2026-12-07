@@ -154,14 +154,15 @@ test("remote grep strips a leading @ from path", async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-grep-at-"));
 	const seen = [];
 	t.mock.method(childProcess, "spawn", (_file, args) => {
-		seen.push(args[args.length - 1]);
+		if (!String(args.at(-1)).includes("uname -s")) seen.push(args[args.length - 1]);
 		const child = new EventEmitter();
 		child.stdout = new EventEmitter();
 		child.stderr = new EventEmitter();
 		child.kill = () => true;
 		const match = JSON.stringify({ type: "match", data: { path: { text: "/work/sub/a.txt" }, line_number: 1, lines: { text: "hit\n" } } });
 		queueMicrotask(() => {
-			child.stdout.emit("data", Buffer.from(`d\nrg\n${match}\n`));
+			const probe = String(args.at(-1)).includes("uname -s");
+			child.stdout.emit("data", Buffer.from(probe ? "/usr/bin/rg\n/root/.pi/agent/bin\nLinux\nx86_64\n-\n" : `d\n${match}\n`));
 			child.emit("close", 0);
 		});
 		return child;

@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import type { EditOperations, FindOperations, LsOperations, ReadOperations, WriteOperations } from "@earendil-works/pi-coding-agent";
 import { exec, run, shellQuote } from "./exec.ts";
+import { ensureRemoteTool } from "./managed.ts";
 import type { Target } from "./target.ts";
 
 type Ops = { target: Target; signal?: AbortSignal };
@@ -117,40 +118,6 @@ export function createLsOperations({ target, signal }: Ops): LsOperations {
 	};
 }
 
-/** Converts a glob to a regex: `**` crosses directories and matches hidden files, like fd --hidden. */
-export function globToRegExp(glob: string): RegExp {
-	let source = "";
-	for (let i = 0; i < glob.length; i++) {
-		const char = glob[i];
-		if (char === "*" && glob[i + 1] === "*") {
-			if (glob[i + 2] === "/") {
-				source += "(?:.*/)?";
-				i += 2;
-			} else {
-				source += ".*";
-				i += 1;
-			}
-		} else if (char === "*") source += "[^/]*";
-		else if (char === "?") source += "[^/]";
-		else if (char === "[") {
-			const end = glob.indexOf("]", i + 1);
-			if (end === -1) source += "\\[";
-			else {
-				source += `[${glob.slice(i + 1, end).replace(/^!/, "^").replace(/\\/g, "\\\\")}]`;
-				i = end;
-			}
-		} else if (char === "{") {
-			const end = glob.indexOf("}", i + 1);
-			if (end === -1) source += "\\{";
-			else {
-				source += `(?:${glob.slice(i + 1, end).split(",").map((part) => globToRegExp(part).source.slice(1, -1)).join("|")})`;
-				i = end;
-			}
-		} else source += char.replace(/[.+^$()|\\]/g, "\\$&");
-	}
-	return new RegExp(`^${source}$`);
-}
-
 /** Pi's fd arguments after `--hidden` and `--no-require-git`, for a search of `root` that stops at `limit` results. */
 function fdArgs(pattern: string, root: string, limit: number): string[] {
 	let effective = pattern.replace(/^(?:\.\/)+/, "");
@@ -167,64 +134,24 @@ function fdArgs(pattern: string, root: string, limit: number): string[] {
 }
 
 /**
- * Pi's find in the environment: fd there with Pi's arguments, as Pi runs it on its own machine, else a listing matched
- * as fd matches. The listing marks directories with `/`, never lists `.git`, and, with git there, skips what fd skips:
- * .gitignore, `.git/info/exclude`, and the global excludes inside a work tree, and .gitignore up to `/` outside one.
+ * Pi's find in the environment: fd there, its own or Pi's managed one (./managed.ts), with Pi's arguments, as Pi runs it
+ * on its own machine; without one, Pi's error.
  */
 export function createFindOperations({ target, signal }: Ops): FindOperations {
 	return {
 		exists: async (path) => (await exec(target, kindScript(path), { signal })).toString().trim() !== "",
 		glob: async (pattern, root, { limit }) => {
 			if (signal?.aborted) throw new Error("Operation aborted");
-			const quoted = shellQuote(root);
-			const list =
-				`find . -mindepth 1 \\( -name .git -prune -o -print0 \\) | xargs -0 sh -c ` +
-				`'for f; do if [ -d "$f" ] && [ ! -L "$f" ]; then printf "%s/\\0" "$f"; else printf "%s\\0" "$f"; fi; done' _`;
-			const check = "check-ignore --stdin -z -v -n --no-index";
-			// The first line names the output: fd's lines, or the listing's NUL-terminated paths, or check-ignore's records.
+			const fd = await ensureRemoteTool(target, "fd", signal);
+			// As Pi: outside a git repository, fd needs --no-require-git to read .gitignore.
 			const script =
-				`fd=$(command -v fd || command -v fdfind); ` +
-				`if [ -n "$fd" ]; then d=${quoted}; git=--no-require-git; ` +
+				`d=${shellQuote(root)}; git=--no-require-git; ` +
 				`while :; do if [ -e "$d/.git" ]; then git=; break; fi; [ "$d" = / ] && break; d=$(dirname -- "$d"); done; ` +
-				`echo fd; exec "$fd" --color=never --hidden $git ${fdArgs(pattern, root, limit).map(shellQuote).join(" ")}; fi; ` +
-				`cd -- ${quoted} || exit 1; ` +
-				`if ! command -v git >/dev/null 2>&1; then echo ls; ${list}; exit; fi; echo git; ` +
-				`if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then ${list} | git ${check}; ` +
-				`else g=$(mktemp -d) || exit 1; trap 'rm -rf "$g"' EXIT; trap 'exit 1' HUP INT TERM PIPE; ` +
-				`git init -q "$g" && ${list} | git --git-dir="$g/.git" --work-tree=/ ${check}; fi; [ $? -le 1 ]`;
-
-			// As fd's glob: `**` crosses directories, `*` matches dotfiles, and smart case folds ASCII letters only.
-			const effective = pattern.replace(/^(?:\.\/)+/, "");
-			const fullPath = effective.includes("/");
-			const regex = globToRegExp(effective);
-			const fold = effective === effective.toLowerCase() ? (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : (text: string) => text;
-			const matches = (file: string) => {
-				if (!effective) return true;
-				const subject = file.replace(/\/$/, "");
-				if (!fullPath) return regex.test(fold(posix.basename(subject)));
-				return regex.test(fold(effective.startsWith("/") ? posix.join(root, subject) : subject));
-			};
-
-			let mode = "";
-			let fields: string[] = [];
+				`exec ${shellQuote(fd)} --color=never --hidden $git ${fdArgs(pattern, root, limit).map(shellQuote).join(" ")}`;
 			const results: string[] = [];
-			const take = (item: string) => {
-				if (mode === "fd") {
-					const result = item.replace(/\r$/, "").trim();
-					if (result) results.push(result);
-				} else if (mode === "ls") {
-					const file = item.replace(/^\.\//, "");
-					if (file && matches(file)) results.push(file);
-				} else {
-					// check-ignore -v -n gives source, line, pattern, and path; an empty source or a `!` pattern keeps the
-					// path. Paths keep their `./`, so that git reads none as pathspec magic.
-					fields.push(item);
-					if (fields.length < 4) return;
-					const [source, , rule, path] = fields;
-					const file = path.replace(/^\.\//, "");
-					fields = [];
-					if ((!source || rule.startsWith("!")) && matches(file)) results.push(file);
-				}
+			const take = (line: string) => {
+				const result = line.replace(/\r$/, "").trim();
+				if (result) results.push(result);
 			};
 			const stop = new AbortController();
 			const onAbort = () => stop.abort();
@@ -235,14 +162,7 @@ export function createFindOperations({ target, signal }: Ops): FindOperations {
 				const code = await run(target, script, {
 					signal: stop.signal,
 					onStdoutText: (text) => {
-						rest += text;
-						if (!mode) {
-							const end = rest.indexOf("\n");
-							if (end < 0) return;
-							mode = rest.slice(0, end);
-							rest = rest.slice(end + 1);
-						}
-						const items = rest.split(mode === "fd" ? "\n" : "\0");
+						const items = (rest + text).split("\n");
 						rest = items.pop()!;
 						for (const item of items) {
 							if (results.length >= limit) break;
@@ -256,7 +176,7 @@ export function createFindOperations({ target, signal }: Ops): FindOperations {
 				});
 				if (rest && results.length < limit) take(rest);
 				// As Pi: an error only without results.
-				if (code !== 0 && !results.length) throw new Error(stderr.trim() || `${mode === "fd" ? "fd" : target.backend} exited with code ${code}`);
+				if (code !== 0 && !results.length) throw new Error(stderr.trim() || `fd exited with code ${code}`);
 			} catch (error) {
 				if (signal?.aborted || results.length < limit) throw error;
 			} finally {

@@ -44,9 +44,11 @@ test("tools run on the SSH host, and timeout stops every process", { skip: !sshR
 		const found = await callTool(session, "grep", { pattern: "needle", context: 1 });
 		assert.equal(textOf(found.content), "src/a.txt-1- alpha\nsrc/a.txt:2: needle one\nsrc/a.txt-3- beta");
 	}
-	// Directories with `/`, and the notice of the limit Pi's own fd gives, whether the host has fd or not.
-	const limited = await callTool(session, "find", { pattern: "*", limit: 1 });
-	assert.match(textOf(limited.content), /^(?:out\.txt|src\/|src\/a\.txt)\n\n\[1 results limit reached\. Use limit=2 for more, or refine pattern\]$/);
+	if (spawnSync("ssh", ["-o", "BatchMode=yes", HOST, "command -v fd || command -v fdfind"], { stdio: "ignore" }).status === 0) {
+		// Directories with `/`, and the notice of the limit Pi's own fd gives.
+		const limited = await callTool(session, "find", { pattern: "*", limit: 1 });
+		assert.match(textOf(limited.content), /^(?:out\.txt|src\/|src\/a\.txt)\n\n\[1 results limit reached\. Use limit=2 for more, or refine pattern\]$/);
+	}
 
 	await callTool(session, "bash", { command: "echo \$0", background: true });
 	const [message] = await notifications(session, 1);

@@ -58,18 +58,19 @@ test("file tools work on environment files and keep permissions", { skip }, asyn
 	const ls = await callTool(session, "ls", {});
 	assert.deepEqual(textOf(ls.content).split("\n"), ["AGENTS.md", "node_modules/", "notes/", "run.sh", "src/"]);
 
-	const found = await callTool(session, "find", { pattern: "*.ts" });
-	assert.deepEqual(textOf(found.content).split("\n").sort(), ["node_modules/x/c.ts", "src/a.ts", "src/lib/b.ts"]);
-	const nested = await callTool(session, "find", { pattern: "src/**/*.ts" });
-	assert.deepEqual(textOf(nested.content).split("\n").sort(), ["src/a.ts", "src/lib/b.ts"]);
-	// A path pattern is relative to the search directory, as in Pi's find.
-	assert.equal(textOf((await callTool(session, "find", { pattern: "lib/*.ts" })).content), "No files found matching pattern");
-	assert.deepEqual(textOf((await callTool(session, "find", { pattern: "./src/*.ts" })).content).split("\n"), ["src/a.ts"]);
-	assert.equal(textOf((await callTool(session, "find", { pattern: "agents.md" })).content), "AGENTS.md");
-	assert.equal(textOf((await callTool(session, "find", { pattern: "Agents.md" })).content), "No files found matching pattern");
-
-	await assert.rejects(callTool(session, "grep", { pattern: "hello" }), /Neither rg nor GNU or BSD grep is available in the execution environment\. Use bash to search\./);
-	if (spawnSync("docker", ["exec", container, "apk", "add", "-q", "ripgrep"], { stdio: "ignore", timeout: 60_000 }).status === 0) {
+	// Offline, as tests run, an environment without rg and fd gets none, and Pi's errors say so.
+	await assert.rejects(callTool(session, "grep", { pattern: "hello" }), /ripgrep \(rg\) is not available and could not be downloaded/);
+	await assert.rejects(callTool(session, "find", { pattern: "*.ts" }), /fd is not available and could not be downloaded/);
+	if (spawnSync("docker", ["exec", container, "apk", "add", "-q", "ripgrep", "fd"], { stdio: "ignore", timeout: 60_000 }).status === 0) {
+		const found = await callTool(session, "find", { pattern: "*.ts" });
+		assert.deepEqual(textOf(found.content).split("\n").sort(), ["node_modules/x/c.ts", "src/a.ts", "src/lib/b.ts"]);
+		const nested = await callTool(session, "find", { pattern: "src/**/*.ts" });
+		assert.deepEqual(textOf(nested.content).split("\n").sort(), ["src/a.ts", "src/lib/b.ts"]);
+		// A path pattern is relative to the search directory, as in Pi's find.
+		assert.equal(textOf((await callTool(session, "find", { pattern: "lib/*.ts" })).content), "No files found matching pattern");
+		assert.deepEqual(textOf((await callTool(session, "find", { pattern: "./src/*.ts" })).content).split("\n"), ["src/a.ts"]);
+		assert.equal(textOf((await callTool(session, "find", { pattern: "agents.md" })).content), "AGENTS.md");
+		assert.equal(textOf((await callTool(session, "find", { pattern: "Agents.md" })).content), "No files found matching pattern");
 		const grep = await callTool(session, "grep", { pattern: "hello|x", path: "src" });
 		assert.deepEqual(textOf(grep.content).split("\n").sort(), ["a.ts:1: hello world", "lib/b.ts:1: x"]);
 		const limited = await callTool(session, "grep", { pattern: "hello|x", path: "src", limit: 1 });

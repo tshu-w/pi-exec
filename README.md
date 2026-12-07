@@ -41,12 +41,12 @@ In Pi's `settings.json`:
 ## Requirements
 
 The environment needs POSIX `sh`, and `setsid` or `perl`. The `grep` and
-`find` tools run `rg` and `fd` there as Pi runs them locally. Without `rg`,
-`grep` runs GNU or BSD `grep` over the files `rg` would search, with `.git`
-included and what git ignores in a work tree left out; it reads the glob as
-`rg` does and the pattern as a POSIX extended regular expression. Without
-`fd`, `find` lists the files and skips what git ignores when `git` is there.
-The local machine needs `docker` or `ssh`.
+`find` tools run `rg` and `fd` there as Pi runs them locally: those on its PATH,
+else Pi's managed ones in `bin/` of Pi's agent directory there. Without them,
+this machine downloads them as Pi does, for that system and architecture, keeps
+them in pi-domo's data directory (`tools/`), and puts them there; offline
+(`PI_OFFLINE`) or where that fails, the tools fail with Pi's error. The local
+machine needs `docker` or `ssh`.
 
 ## Development
 
