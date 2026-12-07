@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
+import childProcess, { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import { grep } from "../src/grep.ts";
@@ -67,7 +67,7 @@ test("grep rejects pre-aborted signal without spawning", async (t) => {
 	assert.equal(spawn.mock.callCount(), 0);
 });
 
-test("grep without rg searches with grep -r and gives Pi's output", async (t) => {
+test("grep without rg searches with grep and gives Pi's output", async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "pi-exec-grep-"));
 	mkdirSync(join(root, "src"));
 	writeFileSync(join(root, "src", "a.ts"), `one\nneedle 1\ntwo\nneedle ${"x".repeat(600)}\nthree\nneedle 3\n`);
@@ -89,4 +89,34 @@ test("grep without rg searches with grep -r and gives Pi's output", async (t) =>
 		"",
 		"[2 matches limit reached. Use limit=4 for more, or refine pattern. Some lines truncated to 500 chars. Use read tool to see full lines]",
 	].join("\n"));
+});
+
+test("grep without rg searches the files rg would, and reads the glob as rg does", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pi-exec-grep-files-"));
+	const write = (file, content) => {
+		mkdirSync(dirname(join(root, file)), { recursive: true });
+		writeFileSync(join(root, file), content);
+	};
+	for (const file of ["a.md", ".hidden.md", "sub/b.md", "sub/c.txt", "sub/deep/e.md", "ignored/d.md", "sub/nested/.git/x.md"]) write(file, `needle ${file}\n`);
+	write(".gitignore", "ignored/\n");
+	const realSpawn = childProcess.spawn;
+	const PATH = plainPath();
+	execFileSync("git", ["init", "-q"], { cwd: root, env: { PATH } });
+	writeFileSync(join(root, ".git", "x.txt"), "needle .git/x.txt\n");
+	t.mock.method(childProcess, "spawn", (_file, args, options) => realSpawn("sh", ["-c", args[args.length - 1]], { ...options, env: { ...process.env, PATH } }));
+	syncBuiltinESMExports();
+	t.after(() => {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	});
+	const found = async (glob) => (await grep(target, root, { pattern: "needle", glob })).content[0].text.split("\n").map((line) => line.split(":")[0]).sort();
+	// In a work tree, what git ignores goes; `.git` stays, but not a nested repository's.
+	assert.deepEqual(await found(), [".git/x.txt", ".hidden.md", "a.md", "sub/b.md", "sub/c.txt", "sub/deep/e.md"]);
+	assert.deepEqual(await found("*.md"), [".hidden.md", "a.md", "sub/b.md", "sub/deep/e.md"]);
+	assert.deepEqual(await found("sub/*.md"), ["sub/b.md"]);
+	assert.deepEqual(await found("!sub"), [".git/x.txt", ".hidden.md", "a.md"]);
+	assert.deepEqual(await found("!*.md"), [".git/x.txt", "sub/c.txt"]);
+	// Outside one, .gitignore has no effect.
+	rmSync(join(root, ".git"), { recursive: true });
+	assert.deepEqual(await found(), [".hidden.md", "a.md", "ignored/d.md", "sub/b.md", "sub/c.txt", "sub/deep/e.md"]);
 });
