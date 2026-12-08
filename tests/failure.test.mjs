@@ -60,7 +60,7 @@ test("/env typed while a turn works does not switch, as pi-domo, and does once i
 		for (let i = 0; i < 100 && session.isIdle; i++) await new Promise((resolve) => setTimeout(resolve, 10));
 		assert.equal(session.isIdle, false);
 		await env("off");
-		assert.deepEqual(notices, [["error", "The session is busy."]]);
+		assert.deepEqual(notices, [["error", "Wait for the current response to finish before switching the execution environment."]]);
 		await assertBlocked(session, cwd);
 		release();
 		await turn;

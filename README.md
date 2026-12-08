@@ -16,9 +16,10 @@ pi --env ssh:[user@]host[:/path]
 
 Without a path, the working directory is the user's home. In a session,
 `/env` shows the current environment, `/env <environment>` switches, and
-`/env off` returns to local execution. Typed while a turn works, neither switches;
-run by the model as a tool call, as through pi-control's `commands`, it switches
-at once, for the tool calls after it.
+`/env off` returns to local execution. Typed while a turn works, neither
+switches, and Pi Exec asks to wait for the current response to finish; run by
+the model as a tool call, as through pi-control's `commands`, it switches at
+once, for the tool calls after it.
 Switching stops the background commands of the environment it leaves.
 
 Built-in tools and user `!` commands run in the environment, and paths

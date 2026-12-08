@@ -418,7 +418,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			// Not while a turn works, whose tools would go on in the other environment, unless the model runs it as a tool call,
 			// as through pi-control's commands, which run in order with the message's other calls: the tools after it go there.
-			const busy = () => !ctx.isIdle() && !(ctx as { toolCallId?: string }).toolCallId && (notify(ctx, "The session is busy.", "error"), true);
+			const busy = () => !ctx.isIdle() && !(ctx as { toolCallId?: string }).toolCallId && (notify(ctx, "Wait for the current response to finish before switching the execution environment.", "error"), true);
 			if (busy()) return;
 			if (spec === "off") {
 				if (envState.kind === "local") return;
