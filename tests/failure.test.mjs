@@ -42,6 +42,67 @@ test("an unreachable --env blocks local execution, also in sessions that inherit
 	}
 });
 
+test("/env typed while a turn works does not switch, as pi-domo, and does once it ends", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-busy-"));
+	let release;
+	const gate = new Promise((resolve) => { release = resolve; });
+	const session = await createSession({
+		cwd,
+		flags: { env: "docker:pi-exec-does-not-exist:/work" },
+		sessionManager: pi.SessionManager.create(cwd, join(cwd, "sessions")),
+		route: async () => (await gate, ai.fauxAssistantMessage("ok")),
+		tools: ["bash", "write"],
+	});
+	try {
+		const notices = [];
+		const env = (args) => session.extensionRunner.getCommand("env").handler(args, { ...session.extensionRunner.createCommandContext(), hasUI: true, ui: { ...session.extensionRunner.createCommandContext().ui, notify: (message, type) => notices.push([type, message]) } });
+		const turn = session.prompt("hello");
+		for (let i = 0; i < 100 && session.isIdle; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+		assert.equal(session.isIdle, false);
+		await env("off");
+		assert.deepEqual(notices, [["error", "The session is busy."]]);
+		await assertBlocked(session, cwd);
+		release();
+		await turn;
+		await env("off");
+		assert.deepEqual(notices.at(-1), ["info", "Execution environment disabled. Tools now execute locally."]);
+	} finally {
+		release();
+		session.dispose();
+	}
+});
+
+test("/env run as a tool call during a turn switches at once, for the calls after it", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-tool-env-"));
+	let release;
+	const gate = new Promise((resolve) => { release = resolve; });
+	const session = await createSession({
+		cwd,
+		flags: { env: "docker:pi-exec-does-not-exist:/work" },
+		sessionManager: pi.SessionManager.create(cwd, join(cwd, "sessions")),
+		route: async () => (await gate, ai.fauxAssistantMessage("ok")),
+		tools: ["bash", "write"],
+	});
+	try {
+		const notices = [];
+		// As pi-control's commands tool gives a command run as a tool call.
+		const base = session.extensionRunner.createCommandContext();
+		const ctx = { ...base, hasUI: true, toolCallId: "call-1", ui: { ...base.ui, notify: (message, type) => notices.push([type, message]) } };
+		const turn = session.prompt("hello");
+		for (let i = 0; i < 100 && session.isIdle; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+		assert.equal(session.isIdle, false);
+		await session.extensionRunner.getCommand("env").handler("off", ctx);
+		assert.deepEqual(notices, [["info", "Execution environment disabled. Tools now execute locally."]]);
+		await callTool(session, "write", { path: "local-in-turn", content: "ok" });
+		assert.ok(existsSync(join(cwd, "local-in-turn")));
+		release();
+		await turn;
+	} finally {
+		release();
+		session.dispose();
+	}
+});
+
 test("parseEnvironment rejects option-like targets and control characters", async () => {
 	for (const spec of ["ssh:-oProxyCommand=id", "ssh:-u@host", "docker:--privileged", "ssh:a b", "ssh:host\tfoo"]) {
 		assert.throws(() => parseEnvironment(spec), /Invalid environment:/);
