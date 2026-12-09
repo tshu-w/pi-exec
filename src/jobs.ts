@@ -109,7 +109,8 @@ export function formatOutput(tail: Tail, fullOutputPath: string, emptyText = "(n
 
 export const appendStatus = (text: string, status: string | undefined) => !status ? text : `${text ? `${text}\n\n` : ""}${status}`;
 
-export type JobStatus = "running" | "completed" | "failed" | "stopped";
+// Unknown: only in a report after a restart, of a command that may still run.
+export type JobStatus = "running" | "succeeded" | "failed" | "cancelled" | "unknown";
 
 export type StopReason = "aborted" | "timeout" | "environment" | "session";
 
@@ -132,8 +133,8 @@ export function titleOf(command: string): string {
 }
 
 export const ENDINGS: Record<Exclude<StopReason, "timeout" | "session">, string> = {
-	aborted: "Command aborted",
-	environment: "Command stopped because the environment changed",
+	aborted: "Cancelled by the user.",
+	environment: "Cancelled by the system: the environment changed.",
 };
 
 export class Job {
@@ -143,7 +144,7 @@ export class Job {
 	readonly startedAt = Date.now();
 	endedAt?: number;
 	status: JobStatus = "running";
-	/** The last line of its result; none when it completed. */
+	/** The last line of its result; none when it succeeded. */
 	ending?: string;
 	exitCode?: number | null;
 	reason?: StopReason;
@@ -341,9 +342,9 @@ export class Jobs {
 			job.status = "failed";
 			job.ending = `Command timed out after ${job.timeout} seconds`;
 		} else if (job.reason === "session") {
-			job.status = "stopped";
+			job.status = "cancelled";
 		} else if (job.reason) {
-			job.status = "stopped";
+			job.status = "cancelled";
 			job.ending = ENDINGS[job.reason];
 		} else if (lost) {
 			job.status = "failed";
@@ -352,7 +353,7 @@ export class Jobs {
 			job.status = "failed";
 			job.ending = "Command terminated without an exit code";
 		} else {
-			job.status = exitCode === 0 ? "completed" : "failed";
+			job.status = exitCode === 0 ? "succeeded" : "failed";
 			if (exitCode !== 0) job.ending = `Command exited with code ${exitCode}`;
 		}
 		if (!job.background) return;

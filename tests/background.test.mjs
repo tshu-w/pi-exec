@@ -39,7 +39,7 @@ test("a long command moves to the background, and its notification follows Pi's 
 		const started = await callTool(session, "bash", { command: "printf 'one\\ntwo'", background: true });
 		assert.match(textOf(started.content), /^Command started \(process group \d+\)\. Full output: .+\.log$/);
 		const [, done] = await notifications(session, 2);
-		assert.match(textOf(done.content), /status="completed">\nCommand: printf 'one\\ntwo'\nWall time [\d.]+ seconds\nOutput:\n\none\ntwo\n<\/bash-result>$/);
+		assert.match(textOf(done.content), /status="succeeded">\nCommand: printf 'one\\ntwo'\nWall time [\d.]+ seconds\nOutput:\n\none\ntwo\n<\/bash-result>$/);
 		assert.equal(done.details.fullOutputPath, undefined);
 
 		await session.extensionRunner.emit({ type: "session_start", reason: "reload" });
@@ -109,7 +109,7 @@ test("leaving the session stops background commands, and the next start reports 
 	for (let i = 0; i < 2; i++) await session.extensionRunner.emit({ type: "session_start", reason: "reload" });
 	const reports = session.messages.filter((message) => message.customType === "bash-result");
 	assert.equal(reports.length, 1);
-	assert.equal(textOf(reports[0].content), `<bash-result pgid="${pgid}" status="stopped">\nCommand: echo $$ > ${pidFile}; exec sleep 300\nThe session ended before this command did.\nFull output: ${fullOutputPath}\n</bash-result>`);
+	assert.equal(textOf(reports[0].content), `<bash-result pgid="${pgid}" status="unknown">\nCommand: echo $$ > ${pidFile}; exec sleep 300\nOutcome unknown after restart; the command may still be running. Check before retrying.\nFull output: ${fullOutputPath}\n</bash-result>`);
 	assert.equal(session.isStreaming, false);
 	session.dispose();
 });
@@ -133,7 +133,7 @@ test("reportLost matches jobs by id when pgid and command collide", async () => 
 		await session.extensionRunner.emit({ type: "session_start", reason: "reload" });
 		const reports = session.messages.filter((message) => message.customType === "bash-result" && !message.details);
 		assert.equal(reports.length, 1);
-		assert.equal(textOf(reports[0].content), `<bash-result pgid="42" status="stopped">\nCommand: sleep 300\nThe session ended before this command did.\nFull output: ${logA}\n</bash-result>`);
+		assert.equal(textOf(reports[0].content), `<bash-result pgid="42" status="unknown">\nCommand: sleep 300\nOutcome unknown after restart; the command may still be running. Check before retrying.\nFull output: ${logA}\n</bash-result>`);
 	} finally {
 		session.dispose();
 	}

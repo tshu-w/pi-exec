@@ -142,9 +142,9 @@ test("switching the environment stops its commands", { skip }, async () => {
 	const foreground = callTool(session, "bash", { command: "echo partial; sleep 300" });
 	await new Promise((resolve) => setTimeout(resolve, 1000));
 	await session.prompt("/env off");
-	await assert.rejects(foreground, /^Error: partial\n\n\nCommand stopped because the environment changed$/);
+	await assert.rejects(foreground, /^Error: partial\n\n\nCancelled by the system: the environment changed\.$/);
 	const [message] = await notifications(session, 1);
-	assert.match(textOf(message.content), new RegExp(`^<bash-result pgid="${background.details.pgid}" status="stopped">\\nCommand: sleep 300\\nWall time [\\d.]+ seconds\\nOutput:\\n\\nCommand stopped because the environment changed\\n</bash-result>$`));
+	assert.match(textOf(message.content), new RegExp(`^<bash-result pgid="${background.details.pgid}" status="cancelled">\\nCommand: sleep 300\\nWall time [\\d.]+ seconds\\nOutput:\\n\\nCancelled by the system: the environment changed\\.\\n</bash-result>$`));
 	assert.equal(alive(background.details.pgid), false);
 	session.dispose();
 });

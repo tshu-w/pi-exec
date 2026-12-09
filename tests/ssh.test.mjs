@@ -52,7 +52,7 @@ test("tools run on the SSH host, and timeout stops every process", { skip: !sshR
 
 	await callTool(session, "bash", { command: "echo \$0", background: true });
 	const [message] = await notifications(session, 1);
-	assert.match(textOf(message.content), /status="completed">[\s\S]*Output:\n\nbash\n\n<\/bash-result>$/);
+	assert.match(textOf(message.content), /status="succeeded">[\s\S]*Output:\n\nbash\n\n<\/bash-result>$/);
 
 	await assert.rejects(callTool(session, "bash", { command: `sleep 300 & echo $! > ${root}/child.pid; sleep 300`, timeout: 1 }), /timed out after 1 seconds/);
 	const child = ssh(`cat ${root}/child.pid`).trim();

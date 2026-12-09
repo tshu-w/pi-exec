@@ -72,9 +72,12 @@ Command exited with code 1
 
 Each `status` maps to a last line:
 
-- `completed`: none.
+- `succeeded`: none.
 - `failed`: `Command exited with code N`, `Command timed out after N seconds`, `Command terminated without an exit code`, or `Command lost because the environment became unreachable`.
-- `stopped`: `Command aborted` (stopped in `/jobs`) or `Command stopped because the environment changed` ([Environment switch and session end](#6-environment-switch-and-session-end)).
+- `cancelled`: `Cancelled by the user.` (stopped in `/jobs`) or `Cancelled by the system: the environment changed.` ([Environment switch and session end](#6-environment-switch-and-session-end)).
+- `unknown`: only in the report after a restart ([Environment switch and session end](#6-environment-switch-and-session-end)).
+
+Sessions of older versions keep the `completed` and `stopped` they recorded.
 
 Notification details are `{ id, pgid, command, status, seconds }`, plus `truncation` and `fullOutputPath` when the output was truncated.
 
@@ -91,18 +94,18 @@ While background commands run, a line shows above the editor:
 2 commands running · /jobs to view
 ```
 
-`/jobs` opens a filterable list titled **Background commands** of the session's background commands, ended ones included, with rows `$ <command>  <status>  <time>`. `Enter` shows a command as its tool call would, live from the last 2000 lines or 50 KB of its log. `Esc` stops it without confirmation (`Command aborted`); `Ctrl+C` goes back.
+`/jobs` opens a filterable list titled **Background commands** of the session's background commands, ended ones included, with rows `$ <command>  <status>  <time>`. `Enter` shows a command as its tool call would, live from the last 2000 lines or 50 KB of its log. `Esc` stops it without confirmation (`Cancelled by the user.`); `Ctrl+C` goes back.
 
 ## 6. Environment switch and session end
 
-`/env` stops the commands in the environment left; a foreground one ends with `Command stopped because the environment changed`. Leaving the session stops all background commands without notifications; commands in an unreachable environment keep running.
+`/env` stops the commands in the environment left; a foreground one ends with `Cancelled by the system: the environment changed.`. Leaving the session stops all background commands without notifications; commands in an unreachable environment keep running.
 
-The session records each background command. When the session starts again, Pi Exec finds every recorded background command in the current branch that has no notification yet, whether stopped by a session end or left by an exited Pi process. It reports them in one notification without starting a turn, then records them as reported:
+The session records each background command. When the session starts again, Pi Exec finds every recorded background command in the current branch that has no notification yet, whether stopped by a session end or left by an exited Pi process. Their outcome is unknown: a command in an unreachable environment may still run. It reports them in one notification without starting a turn, then records them as reported:
 
 ```text
-<bash-result pgid="<pgid>" status="stopped">
+<bash-result pgid="<pgid>" status="unknown">
 Command: <command>
-The session ended before this command did.
+Outcome unknown after restart; the command may still be running. Check before retrying.
 Full output: <log>
 </bash-result>
 ```

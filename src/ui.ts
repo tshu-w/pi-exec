@@ -70,7 +70,8 @@ export function renderBashResult<F extends (...args: any[]) => Component>(base: 
 function parseNotification(text: string, details: BashResultDetails): { output: string; ending?: string } {
 	let output = text.match(/\nOutput:\n\n([\s\S]*)\n<\/bash-result>$/)?.[1] ?? "";
 	let ending: string | undefined;
-	if (details.status !== "completed") {
+	// Sessions of older versions recorded "completed".
+	if (details.status !== "succeeded" && details.status !== ("completed" as string)) {
 		const index = output.lastIndexOf("\n\n");
 		ending = output.slice(index === -1 ? 0 : index + 2);
 		output = index === -1 ? "" : output.slice(0, index);
@@ -222,7 +223,7 @@ class JobViewer implements Component, Focusable {
 		this.tool.updateResult({
 			content: [{ type: "text", text }],
 			details: { ...(truncation && { truncation }), fullOutputPath: log },
-			isError: this.job.status !== "completed",
+			isError: this.job.status !== "succeeded",
 		} as ToolResult, false);
 	}
 }

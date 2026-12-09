@@ -39,7 +39,7 @@ import {
 
 const ENTRY_TYPE = "env-state";
 const JOB_ENTRY_TYPE = "bash-job";
-const LOST_RESULT = "The session ended before this command did.";
+const LOST_RESULT = "Outcome unknown after restart; the command may still be running. Check before retrying.";
 const SETTINGS_KEY = "pi-exec";
 const DEFAULT_BACKGROUND_AFTER_SECS = 120;
 const ENV_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"];
@@ -271,7 +271,7 @@ export default function (pi: ExtensionAPI) {
 				const target = environment !== undefined ? parseEnvironment(environment).target : undefined;
 				kept = await run(target, `test -f ${shellQuote(log)}`, { timeoutMs: 10_000 }).then((code) => code === 0, () => false);
 			} catch {}
-			return `<${MESSAGE_TYPE} pgid="${pgid}" status="stopped">\nCommand: ${titleOf(command)}\n${LOST_RESULT}${kept ? `\nFull output: ${log}` : ""}\n</${MESSAGE_TYPE}>`;
+			return `<${MESSAGE_TYPE} pgid="${pgid}" status="unknown">\nCommand: ${titleOf(command)}\n${LOST_RESULT}${kept ? `\nFull output: ${log}` : ""}\n</${MESSAGE_TYPE}>`;
 		}));
 		pi.sendMessage({ customType: MESSAGE_TYPE, content: results.join("\n\n"), display: true }, { deliverAs: "steer", triggerTurn: false });
 		for (const { id, pgid, log } of lost.values()) pi.appendEntry<JobRecord>(JOB_ENTRY_TYPE, { event: "ended", id, pgid, log });
