@@ -124,10 +124,21 @@ export async function ensureRemoteTool(target: Target, tool: Tool, signal?: Abor
 	if (offline() || os === "Android" || !release) throw new Error(UNAVAILABLE[tool]);
 	const { binary } = TOOLS[tool];
 	let local: string;
+	let onAbort = () => {};
 	try {
-		local = await download(tool, plat, arch, release);
+		// The caller stops waiting on abort; the shared download goes on for any other.
+		const aborted = new Promise<never>((_, reject) => {
+			onAbort = () => reject(new Error("Operation aborted"));
+			signal?.addEventListener("abort", onAbort, { once: true });
+		});
+		if (signal?.aborted) throw new Error("Operation aborted");
+		local = await Promise.race([aborted, download(tool, plat, arch, release)]);
+		if (signal?.aborted) throw new Error("Operation aborted");
 	} catch (error) {
+		if (signal?.aborted) throw new Error("Operation aborted");
 		throw new Error(UNAVAILABLE[tool], { cause: error });
+	} finally {
+		signal?.removeEventListener("abort", onAbort);
 	}
 	// Into place there whole, as Pi moves the binary into place; nothing half written stays.
 	const temp = `${dir}/.${binary}-${process.pid}-${Date.now()}`;

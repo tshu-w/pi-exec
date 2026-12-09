@@ -96,3 +96,44 @@ for (const [system, os] of [["FreeBSD\nx86_64", "-"], ["Linux\nriscv64", "GNU/Li
 		await assert.rejects(ensureRemoteTool(target, "rg"), { message: "ripgrep (rg) is not available and could not be downloaded" });
 	});
 }
+
+test("a caller that aborts while the tool is downloaded stops waiting, and the download goes on for another", async (t) => {
+	cache(t);
+	const home = environment(t);
+	const archive = mkdtempSync(join(tmpdir(), "pi-exec-managed-archive-"));
+	mkdirSync(join(archive, "fd-v10.0.0"));
+	writeFileSync(join(archive, "fd-v10.0.0", "fd"), "#!/bin/sh\necho managed fd\n");
+	childProcess.execFileSync("tar", ["czf", join(archive, "fd.tar.gz"), "-C", archive, "fd-v10.0.0"]);
+	let release;
+	const released = new Promise((resolve) => (release = resolve));
+	t.after(() => release());
+	const probes = [];
+	const spawn = childProcess.spawn;
+	t.mock.method(childProcess, "spawn", (...args) => {
+		const child = spawn(...args);
+		probes.push(new Promise((resolve) => child.on("close", resolve)));
+		return child;
+	});
+	syncBuiltinESMExports();
+	t.mock.method(globalThis, "fetch", async (url) => {
+		await released;
+		return String(url).endsWith("/releases/latest")
+			? new Response(null, { status: 302, headers: { location: "https://github.com/sharkdp/fd/releases/tag/v10.0.0" } })
+			: new Response(readFileSync(join(archive, "fd.tar.gz")));
+	});
+	const controller = new AbortController();
+	const aborted = ensureRemoteTool(target, "fd", controller.signal);
+	const other = ensureRemoteTool(target, "fd");
+	// Both have probed the environment and wait on the one download.
+	assert.equal(probes.length, 2);
+	await Promise.all(probes);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(globalThis.fetch.mock.callCount(), 1);
+	controller.abort();
+	await assert.rejects(aborted, { message: "Operation aborted" });
+	release();
+	assert.equal(await other, join(home, ".pi", "agent", "bin", "fd"));
+	assert.equal(readFileSync(join(home, ".pi", "agent", "bin", "fd"), "utf8"), "#!/bin/sh\necho managed fd\n");
+	// One download for both: the release (except for fd, pinned on darwin/x64) and the archive.
+	assert.equal(globalThis.fetch.mock.callCount(), process.platform === "darwin" && process.arch === "x64" ? 1 : 2);
+});
