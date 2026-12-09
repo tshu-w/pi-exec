@@ -2,7 +2,12 @@
 	"name": "pi-exec",
 	"version": "0.1.0",
 	"description": "Run Pi's tools in a Docker container or on an SSH host, and long commands in the background.",
-	"keywords": ["pi-package", "pi-extension", "docker", "ssh"],
+	"keywords": [
+		"pi-package",
+		"pi-extension",
+		"docker",
+		"ssh"
+	],
 	"license": "AGPL-3.0-only",
 	"repository": "github:tshu-w/pi-exec",
 	"type": "module",
@@ -11,14 +16,16 @@
 		"typecheck": "tsc -p tsconfig.json"
 	},
 	"pi": {
-		"extensions": ["./src/index.ts"]
+		"extensions": [
+			"./src/index.ts"
+		]
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",
 		"@earendil-works/pi-tui": "*"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-coding-agent": "1.6.0",
+		"@earendil-works/pi-coding-agent": "1.8.0",
 		"typescript": "5.9.3"
 	}
 }
