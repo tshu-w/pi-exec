@@ -22,8 +22,8 @@
 		]
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-coding-agent": ">=1.6.0",
-		"@earendil-works/pi-tui": ">=1.6.0"
+		"@earendil-works/pi-coding-agent": ">=0.99.0",
+		"@earendil-works/pi-tui": ">=0.99.0"
 	},
 	"devDependencies": {
 		"@earendil-works/pi-coding-agent": "1.8.0",
