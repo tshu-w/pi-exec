@@ -58,7 +58,10 @@ machine needs `docker` or `ssh`.
 npm ci
 npm run typecheck
 npm test
+npm run test:min-pi
 ```
+
+`npm run test:min-pi` runs the tests and the type check again against the lowest Pi that `peerDependencies` allow, in a temporary copy, leaving `node_modules` and the lock file as they are; a change passes when both runs pass.
 
 Tests run in an isolated environment with a temporary HOME. The SSH and
 Docker integration tests run only when `PI_EXEC_TEST_SSH` names a host, as
