@@ -1,8 +1,11 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { formatAddress, type Target } from "./target.ts";
+import { formatAddress, formatTarget, type Target } from "./target.ts";
 
 const TERMINATION_GRACE_MS = 250;
+/** How long one attempt to reach an environment may take, and how long its failure answers for it. */
+const REACH_MS = 20_000;
+const AGAIN_MS = 10_000;
 
 export type RunOptions = {
 	signal?: AbortSignal;
@@ -27,12 +30,80 @@ function command(target: Target | undefined, script: string, input: boolean): [s
 	return ["docker", args];
 }
 
+type Reach = { up?: true; attempt?: Promise<void>; failure?: { error: Error; until: number } };
+const reaches = new Map<string, Reach>();
+
+const failed = (state: Reach, error: Error) => {
+	state.up = undefined;
+	state.failure = { error, until: Date.now() + AGAIN_MS };
+};
+
+/**
+ * Resolves once the environment answered: at once when it did since it last failed to, else after one attempt, which
+ * all callers share and which takes at most `REACH_MS`. A failure answers for the environment for `AGAIN_MS` after it.
+ */
+export async function reach(target: Target, signal?: AbortSignal): Promise<void> {
+	const key = formatTarget(target);
+	let state = reaches.get(key);
+	if (!state) reaches.set(key, (state = {}));
+	if (state.failure && Date.now() < state.failure.until) throw state.failure.error;
+	if (state.up) return;
+	if (!state.attempt) {
+		const attempt = (async () => {
+			let stderr = "";
+			try {
+				const code = await spawnScript(target, "true", { timeoutMs: REACH_MS, onStderrText: (text) => void (stderr += text) });
+				if (code !== 0) throw new Error(stderr.trim() || `${target.backend} exited with code ${code}`);
+				state.up = true;
+				state.failure = undefined;
+			} catch (error) {
+				const timedOut = error instanceof Error && error.message === `Timed out after ${REACH_MS}ms`;
+				failed(state, timedOut ? new Error(`${key} did not answer within ${REACH_MS / 1000} s.`) : error instanceof Error ? error : new Error(String(error)));
+				throw state.failure!.error;
+			} finally {
+				state.attempt = undefined;
+			}
+		})();
+		attempt.catch(() => {});
+		state.attempt = attempt;
+	}
+	if (!signal) return state.attempt;
+	if (signal.aborted) throw new Error("aborted");
+	let onAbort = () => {};
+	try {
+		await Promise.race([state.attempt, new Promise<never>((_, reject) => {
+			onAbort = () => reject(new Error("aborted"));
+			signal.addEventListener("abort", onAbort, { once: true });
+		})]);
+	} finally {
+		signal.removeEventListener("abort", onAbort);
+	}
+}
+
 /**
  * Runs a shell script in the environment, or locally without a target, and resolves with its exit
  * code. Abort and timeout stop the local client only; callers stop processes in the environment
- * themselves.
+ * themselves. The environment is reached first (`reach`); ssh's own failure, exit status 255, is its failure.
  */
-export function run(target: Target | undefined, script: string, options: RunOptions = {}): Promise<number | null> {
+export async function run(target: Target | undefined, script: string, options: RunOptions = {}): Promise<number | null> {
+	if (options.signal?.aborted) throw new Error("aborted");
+	if (!target) return spawnScript(target, script, options);
+	// In the same tick when it answered.
+	const state = reaches.get(formatTarget(target));
+	if (!state?.up || state.failure) await reach(target, options.signal);
+	let stderr = "";
+	const code = await spawnScript(target, script, target.backend !== "ssh" ? options : {
+		...options,
+		onStderrText: (text) => {
+			stderr = (stderr + text).slice(-4096);
+			options.onStderrText?.(text);
+		},
+	});
+	if (target.backend === "ssh" && code === 255) failed(reaches.get(formatTarget(target))!, new Error(stderr.trim() || "ssh exited with code 255"));
+	return code;
+}
+
+function spawnScript(target: Target | undefined, script: string, options: RunOptions): Promise<number | null> {
 	if (options.signal?.aborted) return Promise.reject(new Error("aborted"));
 
 	return new Promise((resolve, reject) => {

@@ -81,7 +81,7 @@ async function follow(target: Target | undefined, script: string, options: { env
 	});
 	const end = stderr.match(/^end (\d*)\n/m);
 	if (end) {
-		if (started) void run(target, `rm -f ${shellQuote(statusPath(started.log))}`, { timeoutMs: 10_000 }).catch(() => {});
+		if (started) void run(target, `rm -f ${shellQuote(statusPath(started.log))}`, { signal: AbortSignal.timeout(10_000) }).catch(() => {});
 		return { exitCode: end[1] ? Number(end[1]) : null };
 	}
 	if (/^nocwd$/m.test(stderr)) throw new Error("nocwd");
@@ -122,12 +122,12 @@ export function watch(target: Target | undefined, detached: Detached, offset: nu
 export function stop(target: Target | undefined, pgids: number[]): Promise<void> {
 	const groups = pgids.map((pgid) => `-${pgid}`).join(" ");
 	const script = `kill -TERM ${groups} 2>/dev/null; sleep ${TERMINATION_GRACE_SECONDS}; kill -KILL ${groups} 2>/dev/null; true`;
-	return run(target, script, { timeoutMs: 10_000 }).then(() => {}, () => {});
+	return run(target, script, { signal: AbortSignal.timeout(10_000) }).then(() => {}, () => {});
 }
 
 export function removeLog(target: Target | undefined, log: string): Promise<void> {
 	const script = isRunLog(log)
 		? `rm -f ${shellQuote(log)} ${shellQuote(statusPath(log))} ${shellQuote(`${statusPath(log)}.tmp`)} && rmdir ${shellQuote(log.slice(0, -"/output.log".length))}`
 		: `rm -f ${shellQuote(log)}`;
-	return run(target, script, { timeoutMs: 10_000 }).then(() => {}, () => {});
+	return run(target, script, { signal: AbortSignal.timeout(10_000) }).then(() => {}, () => {});
 }

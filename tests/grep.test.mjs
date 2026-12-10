@@ -19,6 +19,8 @@ function mockOutput(t, { stdout = "", stdoutChunks = byteChunks(stdout), stderr 
 		child.stderr = new EventEmitter();
 		child.kill = () => true;
 		queueMicrotask(() => {
+			// The answer to the check that the environment can be reached.
+			if (args.at(-1) === "sh -c 'true'") return void child.emit("close", 0);
 			if (String(args.at(-1)).includes("uname -s")) return void (child.stdout.emit("data", Buffer.from(PROBE)), child.emit("close", 0));
 			for (const chunk of stdoutChunks) child.stdout.emit("data", chunk);
 			for (const chunk of byteChunks(stderr)) child.stderr.emit("data", chunk);

@@ -21,7 +21,9 @@ function mockStdout(t, chunks, { afterChunk, code = 0 } = {}) {
 	const spawn = t.mock.method(childProcess, "spawn", (_file, args) => {
 		const script = String(args.at(-1));
 		const probe = script.includes("uname -s");
-		if (!probe) scripts.push(script);
+		// The check that the environment can be reached.
+		const reach = script === "sh -c 'true'";
+		if (!probe && !reach) scripts.push(script);
 		const child = new EventEmitter();
 		child.stdout = new EventEmitter();
 		child.stderr = new EventEmitter();
@@ -34,6 +36,7 @@ function mockStdout(t, chunks, { afterChunk, code = 0 } = {}) {
 		};
 		queueMicrotask(() => {
 			if (probe) return void (child.stdout.emit("data", Buffer.from(PROBE)), child.emit("close", 0));
+			if (reach) return void child.emit("close", 0);
 			for (const chunk of chunks) {
 				if (killed) return;
 				child.stdout.emit("data", chunk);

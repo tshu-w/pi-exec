@@ -216,7 +216,7 @@ test("remote grep strips a leading @ from path", async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-grep-at-"));
 	const seen = [];
 	t.mock.method(childProcess, "spawn", (_file, args) => {
-		if (!String(args.at(-1)).includes("uname -s")) seen.push(args[args.length - 1]);
+		if (!String(args.at(-1)).includes("uname -s") && args.at(-1) !== "sh -c 'true'") seen.push(args[args.length - 1]);
 		const child = new EventEmitter();
 		child.stdout = new EventEmitter();
 		child.stderr = new EventEmitter();

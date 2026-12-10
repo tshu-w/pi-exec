@@ -21,7 +21,7 @@ import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { createUserBashOperations, executeBash } from "./bash.ts";
 import { loadContextFiles } from "./context.ts";
-import { exec, run, shellQuote } from "./exec.ts";
+import { exec, reach, run, shellQuote } from "./exec.ts";
 import { createEditOperations, createFindOperations, createLsOperations, createReadOperations, createWriteOperations } from "./files.ts";
 import { grep } from "./grep.ts";
 import { type BashResultDetails, type JobRecord, Jobs, MESSAGE_TYPE, titleOf } from "./jobs.ts";
@@ -169,6 +169,8 @@ export default function (pi: ExtensionAPI) {
 	let shellCommandPrefix: string | undefined;
 	let envState: EnvState = LOCAL;
 	let sessionId: string | undefined;
+	/** The project context files last read in each environment and directory, for a turn that cannot read them. */
+	const contexts = new Map<string, Array<{ path: string; content: string }>>();
 	// An Agent that pi-agents creates runs in this environment, and its `cwd` is a path there.
 	pi.events.on("agent:spawn", (data) => {
 		const child = data as { spawnerId: string; disown: boolean; cwd?: string; entries: { customType: string; data: unknown }[]; error?: string };
@@ -269,7 +271,7 @@ export default function (pi: ExtensionAPI) {
 			let kept = false;
 			try {
 				const target = environment !== undefined ? parseEnvironment(environment).target : undefined;
-				kept = await run(target, `test -f ${shellQuote(log)}`, { timeoutMs: 10_000 }).then((code) => code === 0, () => false);
+				kept = await run(target, `test -f ${shellQuote(log)}`, { signal: AbortSignal.timeout(10_000) }).then((code) => code === 0, () => false);
 			} catch {}
 			return `<${MESSAGE_TYPE} pgid="${pgid}" status="unknown">\nCommand: ${titleOf(command)}\n${LOST_RESULT}${kept ? `\nFull output: ${log}` : ""}\n</${MESSAGE_TYPE}>`;
 		}));
@@ -500,10 +502,22 @@ export default function (pi: ExtensionAPI) {
 		const { env } = envState;
 		const options = event.systemPromptOptions;
 		options.cwd = env.cwd;
-		options.sections.env = `Execution environment: ${formatTarget(env.target)}. ${toolList()} execute there; other tools run locally.\n/env off switches them back to local execution.`;
+		const key = formatEnvironment(env);
 		const agentDir = path.resolve(getAgentDir());
 		const global = options.contextFiles.filter((file) => path.dirname(file.path) === agentDir);
-		const project = await loadContextFiles(env.target, env.cwd).catch(() => []);
+		let project = contexts.get(key) ?? [];
+		let reason: string | undefined;
+		try {
+			await reach(env.target);
+			project = await loadContextFiles(env.target, env.cwd);
+			contexts.set(key, project);
+		} catch {
+			// Whether it failed as the environment did, which `reach` then answers with at once.
+			reason = await reach(env.target).then(() => undefined, (error) => error instanceof Error ? error.message : String(error));
+		}
+		options.sections.env = reason === undefined
+			? `Execution environment: ${formatTarget(env.target)}. ${toolList()} execute there; other tools run locally.\n/env off switches them back to local execution.`
+			: `Execution environment: ${formatTarget(env.target)}, which cannot be reached now: ${reason}\n${toolList()} execute there and fail until it can be reached; other tools run locally.\n/env off switches them back to local execution.`;
 		options.contextFiles = [...global, ...project];
 	});
 }
