@@ -1,3 +1,4 @@
+import "./isolated.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -10,7 +11,8 @@ const { pi, ai, textOf, createSession, callTool, notifications } = await import(
 
 const HOST = process.env.PI_EXEC_TEST_SSH ?? "localhost";
 const ssh = (script) => execFileSync("ssh", ["-o", "BatchMode=yes", HOST, script], { encoding: "utf8" });
-const sshReady = spawnSync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", HOST, "true"], { stdio: "ignore" }).status === 0;
+// Only when chosen: without PI_EXEC_TEST_SSH, ssh is a program that refuses, and running it fails the run.
+const sshReady = process.env.PI_EXEC_TEST_SSH !== undefined && spawnSync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", HOST, "true"], { stdio: "ignore" }).status === 0;
 const alive = (pid) => spawnSync("ssh", ["-o", "BatchMode=yes", HOST, `kill -0 ${pid}`], { stdio: "ignore" }).status === 0;
 let root;
 
