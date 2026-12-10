@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { type AgentToolResult, type BashOperations, createBashToolDefinition, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { removeLog } from "./detached.ts";
-import { appendStatus, ENDINGS, formatOutput, isStarted, type Job, type Jobs } from "./jobs.ts";
+import { appendStatus, ENDINGS, formatOutput, isStarted, type Job, type Jobs, stillRunning } from "./jobs.ts";
 import type { Target } from "./target.ts";
 
 const MOVED = "pi-exec:moved";
@@ -71,7 +71,7 @@ export function createUserBashOperations(jobs: Jobs, target: Target): BashOperat
 			} catch (error) {
 				throw error instanceof Error && error.message === ENVIRONMENT_CHANGED ? new Error("aborted") : error;
 			} finally {
-				if (job?.detached) void removeLog(target, job.detached.log);
+				if (job?.detached && !job.unconfirmed) void removeLog(target, job.detached.log);
 			}
 		},
 	};
@@ -115,10 +115,12 @@ export async function executeBash(
 		return result;
 	} catch (error) {
 		if (!(error instanceof Error) || !job) throw error;
+		// A stop that did not reach the environment: the command may still run, and its log stays.
+		const still = job.unconfirmed && job.detached ? stillRunning(job.detached) : undefined;
 		if (error.message === ENVIRONMENT_CHANGED) {
 			const { text, truncation } = formatOutput(job.tail, job.detached?.log ?? "", "");
-			if (!truncation && job.detached) void removeLog(target, job.detached.log);
-			throw new Error(appendStatus(text, ENDINGS.environment));
+			if (!truncation && job.detached && !still) void removeLog(target, job.detached.log);
+			throw new Error(appendStatus(appendStatus(text, ENDINGS.environment), still));
 		}
 		if (!job.detached) throw error;
 		const { pgid, log } = job.detached;
@@ -126,6 +128,7 @@ export async function executeBash(
 			const text = options.started ? `Command started (process group ${pgid}). Full output: ${log}` : `Command moved to the background (process group ${pgid}). Full output: ${log}`;
 			return { content: [{ type: "text", text }], details: { pgid, fullOutputPath: log } };
 		}
+		if (still) throw new Error(appendStatus(relocate(error.message), still));
 		discardLog();
 		throw new Error(relocate(error.message));
 	} finally {

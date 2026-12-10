@@ -121,3 +121,46 @@ test("a turn in an environment that went away keeps the project context last rea
 		session.dispose();
 	}
 });
+
+test("a foreground command whose stop does not reach the environment may still run, and its call says so", async (t) => {
+	t.after(() => setDown());
+	const { session } = await open("far-abort", ["bash"]);
+	const controller = new AbortController();
+	let pgid;
+	try {
+		const call = callTool(session, "bash", { command: "sleep 60" }, controller.signal);
+		await realDelay(1000);
+		setDown("fail");
+		controller.abort();
+		const error = await call.then(() => assert.fail("not aborted"), (error) => error);
+		const match = error.message.match(/^Command aborted\n\nThe command may still be running \(process group (\d+)\)\. Check before retrying\. Full output: (\S+)$/);
+		assert.ok(match, error.message);
+		pgid = Number(match[1]);
+		process.kill(-pgid, 0);
+		assert.ok(existsSync(match[2]));
+	} finally {
+		if (pgid) process.kill(-pgid, "SIGKILL");
+		session.dispose();
+	}
+});
+
+test("a background command whose stop does not reach the environment ends as unknown, as it may still run", async (t) => {
+	t.after(() => setDown());
+	const { session } = await open("far-background", ["bash"]);
+	let pgid;
+	try {
+		({ details: { pgid } } = await callTool(session, "bash", { command: "sleep 60", background: true }));
+		setDown("fail");
+		await session.prompt("/env off");
+		let message;
+		for (let i = 0; i < 100 && !message; i++) {
+			await realDelay(100);
+			message = session.messages.find((item) => item.customType === "bash-result");
+		}
+		assert.match(textOf(message.content), new RegExp(`^<bash-result pgid="${pgid}" status="unknown">\\nCommand: sleep 60\\nWall time [\\d.]+ seconds\\nOutput:\\n\\nThe command may still be running \\(process group ${pgid}\\)\\. Check before retrying\\. Full output: \\S+\\n</bash-result>$`));
+		process.kill(-pgid, 0);
+	} finally {
+		if (pgid) process.kill(-pgid, "SIGKILL");
+		session.dispose();
+	}
+});

@@ -118,11 +118,11 @@ export function watch(target: Target | undefined, detached: Detached, offset: nu
 	return follow(target, watchScript(detached, offset), options, detached);
 }
 
-/** Stops process groups: TERM, then KILL after a grace period. */
-export function stop(target: Target | undefined, pgids: number[]): Promise<void> {
+/** Stops process groups: TERM, then KILL after a grace period. Resolves with whether the stop reached their environment. */
+export function stop(target: Target | undefined, pgids: number[]): Promise<boolean> {
 	const groups = pgids.map((pgid) => `-${pgid}`).join(" ");
 	const script = `kill -TERM ${groups} 2>/dev/null; sleep ${TERMINATION_GRACE_SECONDS}; kill -KILL ${groups} 2>/dev/null; true`;
-	return run(target, script, { signal: AbortSignal.timeout(10_000) }).then(() => {}, () => {});
+	return run(target, script, { signal: AbortSignal.timeout(10_000) }).then((code) => code === 0, () => false);
 }
 
 export function removeLog(target: Target | undefined, log: string): Promise<void> {

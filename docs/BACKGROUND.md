@@ -75,7 +75,9 @@ Each `status` maps to a last line:
 - `succeeded`: none.
 - `failed`: `Command exited with code N`, `Command timed out after N seconds`, `Command terminated without an exit code`, or `Command lost because the environment became unreachable`.
 - `cancelled`: `Cancelled by the user.` (stopped in `/jobs`) or `Cancelled by the system: the environment changed.` ([Environment switch and session end](#6-environment-switch-and-session-end)).
-- `unknown`: only in the report after a restart ([Environment switch and session end](#6-environment-switch-and-session-end)).
+- `unknown`: `The command may still be running (process group N). Check before retrying. Full output: <log>` when its stop could not reach its environment, which keeps its log; and in the report after a restart ([Environment switch and session end](#6-environment-switch-and-session-end)).
+
+A foreground command whose stop could not reach its environment ends with the same line after Pi's last line, as `Command aborted`.
 
 Sessions of older versions keep the `completed` and `stopped` they recorded.
 

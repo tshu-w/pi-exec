@@ -109,7 +109,7 @@ export function formatOutput(tail: Tail, fullOutputPath: string, emptyText = "(n
 
 export const appendStatus = (text: string, status: string | undefined) => !status ? text : `${text ? `${text}\n\n` : ""}${status}`;
 
-// Unknown: only in a report after a restart, of a command that may still run.
+// Unknown: of a command that may still run, after a restart or a stop that did not reach its environment.
 export type JobStatus = "running" | "succeeded" | "failed" | "cancelled" | "unknown";
 
 export type StopReason = "aborted" | "timeout" | "environment" | "session";
@@ -137,6 +137,9 @@ export const ENDINGS: Record<Exclude<StopReason, "timeout" | "session">, string>
 	environment: "Cancelled by the system: the environment changed.",
 };
 
+/** The ending of a command whose stop did not reach its environment. */
+export const stillRunning = ({ pgid, log }: Detached) => `The command may still be running (process group ${pgid}). Check before retrying. Full output: ${log}`;
+
 export class Job {
 	readonly id = randomUUID();
 	detached?: Detached;
@@ -162,6 +165,10 @@ export class Job {
 	cancelStart!: (error: Error) => void;
 	/** Stopped while starting: no result reports its log. */
 	cancelledAtStart = false;
+	/** Its stop, until it settles; it ends once that did. */
+	stopping?: Promise<void>;
+	/** Its stop did not reach its environment: it may still run. */
+	unconfirmed = false;
 
 	constructor(readonly target: Target | undefined, readonly command: string, readonly timeout?: number) {}
 
@@ -231,9 +238,10 @@ export class Jobs {
 			},
 		})
 			.catch((error: unknown) => isStarted(job) ? this.reattach(job, onData) : Promise.reject(error))
-			.then((ended) => {
-				if (isStarted(job)) this.finish(job, ended);
-				else failStart(new Error("Command ended before starting"));
+			.then(async (ended) => {
+				if (!isStarted(job)) return failStart(new Error("Command ended before starting"));
+				if (job.stopping) await job.stopping;
+				this.finish(job, ended);
 			}, failStart);
 		if (timeout !== undefined) job.timer = setTimeout(() => void this.stop(job, "timeout"), timeout * 1000);
 		return job;
@@ -297,10 +305,13 @@ export class Jobs {
 		for (const listener of this.listeners) listener(change, job);
 	}
 
-	private async kill(job: StartedJob): Promise<void> {
-		await stop(job.target, [job.detached.pgid]);
-		// A watcher whose connection hangs gives up.
-		setTimeout(() => job.client.abort(), STOP_WAIT_MS).unref();
+	private kill(job: StartedJob): Promise<void> {
+		job.stopping = (async () => {
+			if (!(await stop(job.target, [job.detached.pgid]))) job.unconfirmed = true;
+			// A watcher whose connection hangs gives up.
+			setTimeout(() => job.client.abort(), STOP_WAIT_MS).unref();
+		})();
+		return job.stopping;
 	}
 
 	/** Watches a command again after its connection failed, until it ends or its environment stays unreachable for `LOST_AFTER_MS`. */
@@ -337,8 +348,11 @@ export class Jobs {
 		job.tail.finish();
 		job.endedAt = Date.now();
 		job.exitCode = exitCode;
-		if (job.cancelledAtStart) void removeLog(job.target, job.detached.log);
-		if (job.reason === "timeout") {
+		if (job.cancelledAtStart && !job.unconfirmed) void removeLog(job.target, job.detached.log);
+		if (job.unconfirmed && job.reason !== "session") {
+			job.status = "unknown";
+			job.ending = stillRunning(job.detached);
+		} else if (job.reason === "timeout") {
 			job.status = "failed";
 			job.ending = `Command timed out after ${job.timeout} seconds`;
 		} else if (job.reason === "session") {
