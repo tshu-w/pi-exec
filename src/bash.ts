@@ -64,15 +64,24 @@ export function createBashOperations(jobs: Jobs, target: Target | undefined, opt
 	};
 }
 
-/** Operations for user `!` commands, whose full output Pi keeps itself. */
+/**
+ * Operations for user `!` commands, whose full output Pi keeps itself. One whose stop did not reach the environment
+ * ends its output with that it may still run, as Pi tells of a cancelled one only `(command cancelled)`.
+ */
 export function createUserBashOperations(jobs: Jobs, target: Target): BashOperations {
 	let job: Job | undefined;
 	const ops = createBashOperations(jobs, target, { onJob: (started) => (job = started) });
 	return {
 		exec: async (command, cwd, options) => {
+			let last: number | undefined;
+			const onData = (data: Buffer) => {
+				if (data.length) last = data[data.length - 1];
+				options.onData(data);
+			};
 			try {
-				return await ops.exec(command, cwd, options);
+				return await ops.exec(command, cwd, { ...options, onData });
 			} catch (error) {
+				if (job?.unconfirmed && job.detached) options.onData(Buffer.from(`${last === undefined ? "" : last === 0x0a ? "\n" : "\n\n"}${stillRunning(job.detached)}\n`));
 				throw error instanceof Error && error.message === ENVIRONMENT_CHANGED ? new Error("aborted") : error;
 			} finally {
 				if (job?.detached && !job.unconfirmed) void removeLog(target, job.detached.log);

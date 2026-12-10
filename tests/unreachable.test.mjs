@@ -1,3 +1,4 @@
+import "./isolated.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -6,6 +7,8 @@ import { join } from "node:path";
 import { mock, test } from "node:test";
 
 process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "pi-exec-unreachable-home-"));
+// Short, so that a foreground command whose stop has not settled could move to the background meanwhile.
+writeFileSync(join(process.env.PI_CODING_AGENT_DIR, "settings.json"), JSON.stringify({ "pi-exec": { backgroundAfterSecs: 2 } }));
 const bin = mkdtempSync(join(tmpdir(), "pi-exec-ssh-"));
 const down = join(bin, "down");
 const calls = join(bin, "calls");
@@ -69,7 +72,7 @@ async function notification(session) {
 	throw new Error("no notification");
 }
 
-test("an environment that cannot be reached is tried once: the turn goes on, its tools fail at once with ssh's reason, and the system prompt says so", async (t) => {
+test("an environment that cannot be reached is tried once: the turn goes on, its tools fail at once with ssh's reason, and the system prompt stays as it was", async (t) => {
 	setDown("fail");
 	t.after(() => setDown());
 	const { session } = await open("far-once");
@@ -77,7 +80,7 @@ test("an environment that cannot be reached is tried once: the turn goes on, its
 		await session.prompt("hello");
 		assert.equal(textOf(session.messages.at(-1).content), "ok");
 		const reason = "ssh: connect to host far-once port 22: Operation timed out";
-		assert.equal(lastTurn().env, `Execution environment: ssh:far-once, which cannot be reached now: ${reason}\nread, write, bash, and user ! commands execute there and fail until it can be reached; other tools run locally.\n/env off switches them back to local execution.`);
+		assert.equal(lastTurn().env, "Execution environment: ssh:far-once. read, write, bash, and user ! commands execute there; other tools run locally.\n/env off switches them back to local execution.");
 		for (const [name, args] of [["read", { path: "a.txt" }], ["bash", { command: "true" }], ["write", { path: "b.txt", content: "x" }]]) {
 			const started = Date.now();
 			await assert.rejects(callTool(session, name, args), (error) => error.message.includes(reason));
@@ -94,7 +97,7 @@ test("one attempt at a time, of at most 20 s, whose failure answers for the envi
 	const target = { backend: "ssh", host: "far-hang" };
 	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
 	try {
-		const failure = { message: "ssh:far-hang did not answer within 20 s." };
+		const failure = { message: "ssh:far-hang did not answer." };
 		const first = reach(target);
 		const second = run(target, "true");
 		for (let i = 0; i < 100 && attempts("far-hang") === 0; i++) await realDelay(20);
@@ -128,21 +131,22 @@ test("a turn in an environment that went away keeps the project context last rea
 		setDown("fail");
 		await session.prompt("second");
 		assert.match(lastTurn().context, /Remote project rule 7f3a\./);
-		assert.match(lastTurn().env, /^Execution environment: ssh:far-context, which cannot be reached now: ssh: connect to host far-context port 22: Operation timed out\n/);
+		assert.match(lastTurn().env, /^Execution environment: ssh:far-context\. /);
+		await assert.rejects(callTool(session, "read", { path: "a.txt" }), /Operation timed out/);
 	} finally {
 		session.dispose();
 	}
 });
 
-test("a foreground command whose stop does not reach the environment may still run, and its call says so", async (t) => {
+test("a foreground command whose stop does not reach the environment may still run, and its call says so, not moving to the background while the stop settles", async (t) => {
 	t.after(() => setDown());
 	const { session } = await open("far-abort", ["bash"]);
 	const controller = new AbortController();
 	let pgid;
 	try {
 		const call = callTool(session, "bash", { command: "sleep 60" }, controller.signal);
-		await realDelay(1000);
-		setDown("fail");
+		await realDelay(500);
+		setDown("slow");
 		controller.abort();
 		const error = await call.then(() => assert.fail("not aborted"), (error) => error);
 		const match = error.message.match(/^Command aborted\n\nThe command may still be running \(process group (\d+)\)\. Check before retrying\. Full output: (\S+)$/);
@@ -189,6 +193,31 @@ test("a stop goes to an environment whose failure is still fresh, which may be b
 		assert.match(textOf(message.content), new RegExp(`^<bash-result pgid="${pgid}" status="cancelled">[\\s\\S]*Cancelled by the system: the environment changed\\.\\n</bash-result>$`));
 		assert.throws(() => process.kill(-pgid, 0));
 		pgid = undefined;
+	} finally {
+		if (pgid) process.kill(-pgid, "SIGKILL");
+		session.dispose();
+	}
+});
+
+test("a user ! command whose stop does not reach the environment says it may still run", async (t) => {
+	t.after(() => setDown());
+	const { cwd, session } = await open("far-user", ["bash"]);
+	let pgid;
+	try {
+		// As Pi's interactive mode runs one.
+		const command = "echo started; sleep 60";
+		const { operations } = await session.extensionRunner.emitUserBash({ type: "user_bash", command, excludeFromContext: false, cwd });
+		const call = session.executeBash(command, undefined, { operations });
+		await realDelay(1000);
+		setDown("fail");
+		session.abortBash();
+		const result = await call;
+		assert.equal(result.cancelled, true);
+		const match = result.output.match(/^started\n\nThe command may still be running \(process group (\d+)\)\. Check before retrying\. Full output: (\S+)\n$/);
+		assert.ok(match, result.output);
+		pgid = Number(match[1]);
+		process.kill(-pgid, 0);
+		assert.ok(existsSync(match[2]));
 	} finally {
 		if (pgid) process.kill(-pgid, "SIGKILL");
 		session.dispose();

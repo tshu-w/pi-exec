@@ -21,7 +21,7 @@ import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { createUserBashOperations, executeBash } from "./bash.ts";
 import { loadContextFiles } from "./context.ts";
-import { exec, reach, run, shellQuote } from "./exec.ts";
+import { exec, run, shellQuote } from "./exec.ts";
 import { createEditOperations, createFindOperations, createLsOperations, createReadOperations, createWriteOperations } from "./files.ts";
 import { grep } from "./grep.ts";
 import { type BashResultDetails, type JobRecord, Jobs, MESSAGE_TYPE, titleOf } from "./jobs.ts";
@@ -502,22 +502,12 @@ export default function (pi: ExtensionAPI) {
 		const { env } = envState;
 		const options = event.systemPromptOptions;
 		options.cwd = env.cwd;
+		options.sections.env = `Execution environment: ${formatTarget(env.target)}. ${toolList()} execute there; other tools run locally.\n/env off switches them back to local execution.`;
 		const key = formatEnvironment(env);
 		const agentDir = path.resolve(getAgentDir());
 		const global = options.contextFiles.filter((file) => path.dirname(file.path) === agentDir);
-		let project = contexts.get(key) ?? [];
-		let reason: string | undefined;
-		try {
-			await reach(env.target);
-			project = await loadContextFiles(env.target, env.cwd);
-			contexts.set(key, project);
-		} catch {
-			// Whether it failed as the environment did, which `reach` then answers with at once.
-			reason = await reach(env.target).then(() => undefined, (error) => error instanceof Error ? error.message : String(error));
-		}
-		options.sections.env = reason === undefined
-			? `Execution environment: ${formatTarget(env.target)}. ${toolList()} execute there; other tools run locally.\n/env off switches them back to local execution.`
-			: `Execution environment: ${formatTarget(env.target)}, which cannot be reached now: ${reason}\n${toolList()} execute there and fail until it can be reached; other tools run locally.\n/env off switches them back to local execution.`;
+		// Where they cannot be read, as in an environment that cannot be reached, those last read there.
+		const project = await loadContextFiles(env.target, env.cwd).then((files) => (contexts.set(key, files), files), () => contexts.get(key) ?? []);
 		options.contextFiles = [...global, ...project];
 	});
 }

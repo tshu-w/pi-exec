@@ -30,7 +30,7 @@ specified by `--env` is unreachable, tools fail instead of running locally.
 An environment that stops answering is tried once at a time, for at most
 20 seconds; for 10 seconds after a failure, its tools fail at once with the
 same reason. A turn then goes on with the project context files last read
-there, and the system prompt says the environment cannot be reached now.
+there.
 Agents that [pi-agents](https://github.com/tshu-w/pi-agents) creates run in
 the same environment, resolve `cwd` there, and cannot be disowned.
 

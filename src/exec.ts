@@ -65,7 +65,7 @@ export async function reach(target: Target, signal?: AbortSignal): Promise<void>
 				state.failure = undefined;
 			} catch (error) {
 				const timedOut = error instanceof Error && error.message === `Timed out after ${REACH_MS}ms`;
-				failed(state, timedOut ? new Error(`${key} did not answer within ${REACH_MS / 1000} s.`) : error instanceof Error ? error : new Error(String(error)));
+				failed(state, timedOut ? new Error(`${key} did not answer.`) : error instanceof Error ? error : new Error(String(error)));
 				throw state.failure!.error;
 			} finally {
 				state.attempt = undefined;

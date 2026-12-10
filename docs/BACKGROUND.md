@@ -77,7 +77,7 @@ Each `status` maps to a last line:
 - `cancelled`: `Cancelled by the user.` (stopped in `/jobs`) or `Cancelled by the system: the environment changed.` ([Environment switch and session end](#6-environment-switch-and-session-end)).
 - `unknown`: `The command may still be running (process group N). Check before retrying. Full output: <log>` when its stop could not reach its environment, which keeps its log; and in the report after a restart ([Environment switch and session end](#6-environment-switch-and-session-end)).
 
-A foreground command whose stop could not reach its environment ends with the same line after Pi's last line, as `Command aborted`.
+A foreground command whose stop could not reach its environment ends with the same line after Pi's last line, as `Command aborted`. A user `!` command's output ends with it, before Pi's `(command cancelled)`; a foreground command being stopped does not move to the background meanwhile.
 
 Sessions of older versions keep the `completed` and `stopped` they recorded.
 
