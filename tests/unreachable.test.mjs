@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,12 +10,13 @@ const bin = mkdtempSync(join(tmpdir(), "pi-exec-ssh-"));
 const down = join(bin, "down");
 const calls = join(bin, "calls");
 // ssh runs the script on this machine; while `down` says `fail`, it waits a second and fails as ssh does, and while it
-// says `hang`, it never answers. Each test has a host of its own, as what is known of one lasts for the process.
+// says `hang`, it never answers; `slow` fails after 3 seconds. Each test has a host of its own, as what is known of one lasts for the process.
 writeFileSync(join(bin, "ssh"), `#!/bin/sh
 echo "$2" >> ${calls}
 case "$(cat ${down} 2>/dev/null)" in
 hang) exec sleep 3600 ;;
 fail) sleep 1; echo "ssh: connect to host $2 port 22: Operation timed out" >&2; exit 255 ;;
+slow) sleep 3; echo "ssh: connect to host $2 port 22: Operation timed out" >&2; exit 255 ;;
 esac
 [ "$1" = "--" ] && shift
 exec sh -c "$2"
@@ -56,6 +58,16 @@ async function open(host, tools = ["read", "bash", "write"]) {
 }
 
 const lastTurn = () => globalThis.piExecTurns.at(-1);
+
+/** The session's first background command notification. */
+async function notification(session) {
+	for (let i = 0; i < 100; i++) {
+		const found = session.messages.find((item) => item.customType === "bash-result");
+		if (found) return found;
+		await realDelay(100);
+	}
+	throw new Error("no notification");
+}
 
 test("an environment that cannot be reached is tried once: the turn goes on, its tools fail at once with ssh's reason, and the system prompt says so", async (t) => {
 	setDown("fail");
@@ -144,21 +156,39 @@ test("a foreground command whose stop does not reach the environment may still r
 	}
 });
 
-test("a background command whose stop does not reach the environment ends as unknown, as it may still run", async (t) => {
+test("a background command whose stop does not reach the environment ends as unknown, as it may still run, also when its watcher ended first", async (t) => {
 	t.after(() => setDown());
-	const { session } = await open("far-background", ["bash"]);
+	const { cwd, session } = await open("far-background", ["bash"]);
+	let pgid;
+	try {
+		({ details: { pgid } } = await callTool(session, "bash", { command: "sleep 60", background: true }));
+		// Ends the watcher, as a dropped connection does; [c] keeps pkill from matching itself.
+		execFileSync("pkill", ["-f", `^sh -c [c]d '${cwd}'`]);
+		setDown("slow");
+		await session.prompt("/env off");
+		const message = await notification(session);
+		assert.match(textOf(message.content), new RegExp(`^<bash-result pgid="${pgid}" status="unknown">\\nCommand: sleep 60\\nWall time [\\d.]+ seconds\\nOutput:\\n\\nThe command may still be running \\(process group ${pgid}\\)\\. Check before retrying\\. Full output: \\S+\\n</bash-result>$`));
+		process.kill(-pgid, 0);
+	} finally {
+		if (pgid) process.kill(-pgid, "SIGKILL");
+		session.dispose();
+	}
+});
+
+test("a stop goes to an environment whose failure is still fresh, which may be back", async (t) => {
+	t.after(() => setDown());
+	const { session } = await open("far-back", ["bash", "read"]);
 	let pgid;
 	try {
 		({ details: { pgid } } = await callTool(session, "bash", { command: "sleep 60", background: true }));
 		setDown("fail");
+		await assert.rejects(callTool(session, "read", { path: "a.txt" }), /Operation timed out/);
+		setDown();
 		await session.prompt("/env off");
-		let message;
-		for (let i = 0; i < 100 && !message; i++) {
-			await realDelay(100);
-			message = session.messages.find((item) => item.customType === "bash-result");
-		}
-		assert.match(textOf(message.content), new RegExp(`^<bash-result pgid="${pgid}" status="unknown">\\nCommand: sleep 60\\nWall time [\\d.]+ seconds\\nOutput:\\n\\nThe command may still be running \\(process group ${pgid}\\)\\. Check before retrying\\. Full output: \\S+\\n</bash-result>$`));
-		process.kill(-pgid, 0);
+		const message = await notification(session);
+		assert.match(textOf(message.content), new RegExp(`^<bash-result pgid="${pgid}" status="cancelled">[\\s\\S]*Cancelled by the system: the environment changed\\.\\n</bash-result>$`));
+		assert.throws(() => process.kill(-pgid, 0));
+		pgid = undefined;
 	} finally {
 		if (pgid) process.kill(-pgid, "SIGKILL");
 		session.dispose();

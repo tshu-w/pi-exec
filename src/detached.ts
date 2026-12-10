@@ -122,7 +122,7 @@ export function watch(target: Target | undefined, detached: Detached, offset: nu
 export function stop(target: Target | undefined, pgids: number[]): Promise<boolean> {
 	const groups = pgids.map((pgid) => `-${pgid}`).join(" ");
 	const script = `kill -TERM ${groups} 2>/dev/null; sleep ${TERMINATION_GRACE_SECONDS}; kill -KILL ${groups} 2>/dev/null; true`;
-	return run(target, script, { signal: AbortSignal.timeout(10_000) }).then((code) => code === 0, () => false);
+	return run(target, script, { signal: AbortSignal.timeout(10_000), unreached: true }).then((code) => code === 0, () => false);
 }
 
 export function removeLog(target: Target | undefined, log: string): Promise<void> {

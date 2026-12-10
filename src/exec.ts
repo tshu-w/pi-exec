@@ -11,6 +11,8 @@ export type RunOptions = {
 	signal?: AbortSignal;
 	timeoutMs?: number;
 	input?: string | Buffer;
+	/** Runs it without reaching the environment first, as a stop does, which should go wherever it can. */
+	unreached?: boolean;
 	/** Environment of a local script. */
 	env?: NodeJS.ProcessEnv;
 	onStdout?: (data: Buffer) => void;
@@ -38,14 +40,19 @@ const failed = (state: Reach, error: Error) => {
 	state.failure = { error, until: Date.now() + AGAIN_MS };
 };
 
+const stateOf = (key: string) => {
+	let state = reaches.get(key);
+	if (!state) reaches.set(key, (state = {}));
+	return state;
+};
+
 /**
  * Resolves once the environment answered: at once when it did since it last failed to, else after one attempt, which
  * all callers share and which takes at most `REACH_MS`. A failure answers for the environment for `AGAIN_MS` after it.
  */
 export async function reach(target: Target, signal?: AbortSignal): Promise<void> {
 	const key = formatTarget(target);
-	let state = reaches.get(key);
-	if (!state) reaches.set(key, (state = {}));
+	const state = stateOf(key);
 	if (state.failure && Date.now() < state.failure.until) throw state.failure.error;
 	if (state.up) return;
 	if (!state.attempt) {
@@ -90,7 +97,7 @@ export async function run(target: Target | undefined, script: string, options: R
 	if (!target) return spawnScript(target, script, options);
 	// In the same tick when it answered.
 	const state = reaches.get(formatTarget(target));
-	if (!state?.up || state.failure) await reach(target, options.signal);
+	if (!options.unreached && (!state?.up || state.failure)) await reach(target, options.signal);
 	let stderr = "";
 	const code = await spawnScript(target, script, target.backend !== "ssh" ? options : {
 		...options,
@@ -99,7 +106,7 @@ export async function run(target: Target | undefined, script: string, options: R
 			options.onStderrText?.(text);
 		},
 	});
-	if (target.backend === "ssh" && code === 255) failed(reaches.get(formatTarget(target))!, new Error(stderr.trim() || "ssh exited with code 255"));
+	if (target.backend === "ssh" && code === 255) failed(stateOf(formatTarget(target)), new Error(stderr.trim() || "ssh exited with code 255"));
 	return code;
 }
 

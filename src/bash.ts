@@ -45,8 +45,12 @@ export function createBashOperations(jobs: Jobs, target: Target | undefined, opt
 					if (options.moveAfterMs !== undefined) timer = setTimeout(() => resolve("moved"), options.moveAfterMs);
 				});
 				if (await Promise.race([job.ended, moved]) === "moved" && job.status === "running" && isStarted(job)) {
-					jobs.moveToBackground(job);
-					throw new Error(MOVED);
+					// One being stopped ends here, once its stop settled.
+					if (job.reason) await job.ended;
+					else {
+						jobs.moveToBackground(job);
+						throw new Error(MOVED);
+					}
 				}
 			} finally {
 				clearTimeout(timer);
