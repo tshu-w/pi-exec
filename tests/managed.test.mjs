@@ -131,7 +131,7 @@ test("a caller that aborts while the tool is downloaded stops waiting, and the d
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.equal(globalThis.fetch.mock.callCount(), 1);
 	controller.abort();
-	await assert.rejects(aborted, { message: "Operation aborted" });
+	await assert.rejects(aborted, { message: "Operation cancelled." });
 	release();
 	assert.equal(await other, join(home, ".pi", "agent", "bin", "fd"));
 	assert.equal(readFileSync(join(home, ".pi", "agent", "bin", "fd"), "utf8"), "#!/bin/sh\necho managed fd\n");

@@ -128,14 +128,14 @@ export async function ensureRemoteTool(target: Target, tool: Tool, signal?: Abor
 	try {
 		// The caller stops waiting on abort; the shared download goes on for any other.
 		const aborted = new Promise<never>((_, reject) => {
-			onAbort = () => reject(new Error("Operation aborted"));
+			onAbort = () => reject(new Error("Operation cancelled."));
 			signal?.addEventListener("abort", onAbort, { once: true });
 		});
-		if (signal?.aborted) throw new Error("Operation aborted");
+		if (signal?.aborted) throw new Error("Operation cancelled.");
 		local = await Promise.race([aborted, download(tool, plat, arch, release)]);
-		if (signal?.aborted) throw new Error("Operation aborted");
+		if (signal?.aborted) throw new Error("Operation cancelled.");
 	} catch (error) {
-		if (signal?.aborted) throw new Error("Operation aborted");
+		if (signal?.aborted) throw new Error("Operation cancelled.");
 		throw new Error(UNAVAILABLE[tool], { cause: error });
 	} finally {
 		signal?.removeEventListener("abort", onAbort);
