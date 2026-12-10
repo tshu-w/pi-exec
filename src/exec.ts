@@ -40,6 +40,15 @@ const failed = (state: Reach, error: Error) => {
 	state.failure = { error, until: Date.now() + AGAIN_MS };
 };
 
+/** An environment that could not be reached, and why: ssh's own words, or `timed out`. */
+export class Unreachable extends Error {
+	readonly reason: string;
+	constructor(reason: string) {
+		super(`Failed to reach execution environment: ${reason}`);
+		this.reason = reason;
+	}
+}
+
 const stateOf = (key: string) => {
 	let state = reaches.get(key);
 	if (!state) reaches.set(key, (state = {}));
@@ -60,12 +69,12 @@ export async function reach(target: Target, signal?: AbortSignal): Promise<void>
 			let stderr = "";
 			try {
 				const code = await spawnScript(target, "true", { timeoutMs: REACH_MS, onStderrText: (text) => void (stderr += text) });
-				if (code !== 0) throw new Error(stderr.trim() || `${target.backend} exited with code ${code}`);
+				if (code !== 0) throw new Unreachable(stderr.trim() || `${target.backend} exited with code ${code}`);
 				state.up = true;
 				state.failure = undefined;
 			} catch (error) {
 				const timedOut = error instanceof Error && error.message === `Timed out after ${REACH_MS}ms`;
-				failed(state, timedOut ? new Error(`${key} did not answer.`) : error instanceof Error ? error : new Error(String(error)));
+				failed(state, error instanceof Unreachable ? error : new Unreachable(timedOut ? "timed out" : error instanceof Error ? error.message : String(error)));
 				throw state.failure!.error;
 			} finally {
 				state.attempt = undefined;
@@ -90,7 +99,8 @@ export async function reach(target: Target, signal?: AbortSignal): Promise<void>
 /**
  * Runs a shell script in the environment, or locally without a target, and resolves with its exit
  * code. Abort and timeout stop the local client only; callers stop processes in the environment
- * themselves. The environment is reached first (`reach`); ssh's own failure, exit status 255, is its failure.
+ * themselves. The environment is reached first (`reach`); ssh's own failure, exit status 255, is its failure, which
+ * the call fails with.
  */
 export async function run(target: Target | undefined, script: string, options: RunOptions = {}): Promise<number | null> {
 	if (options.signal?.aborted) throw new Error("aborted");
@@ -102,11 +112,15 @@ export async function run(target: Target | undefined, script: string, options: R
 	const code = await spawnScript(target, script, target.backend !== "ssh" ? options : {
 		...options,
 		onStderrText: (text) => {
-			stderr = (stderr + text).slice(-4096);
+			stderr += text;
 			options.onStderrText?.(text);
 		},
 	});
-	if (target.backend === "ssh" && code === 255) failed(stateOf(formatTarget(target)), new Error(stderr.trim() || "ssh exited with code 255"));
+	if (target.backend === "ssh" && code === 255) {
+		const error = new Unreachable(stderr.trim() || "ssh exited with code 255");
+		failed(stateOf(formatTarget(target)), error);
+		throw error;
+	}
 	return code;
 }
 

@@ -83,7 +83,7 @@ test("an environment that cannot be reached is tried once: the turn goes on, its
 		assert.equal(lastTurn().env, "Execution environment: ssh:far-once. read, write, bash, and user ! commands execute there; other tools run locally.\n/env off switches them back to local execution.");
 		for (const [name, args] of [["read", { path: "a.txt" }], ["bash", { command: "true" }], ["write", { path: "b.txt", content: "x" }]]) {
 			const started = Date.now();
-			await assert.rejects(callTool(session, name, args), (error) => error.message.includes(reason));
+			await assert.rejects(callTool(session, name, args), { message: `Failed to reach execution environment: ${reason}` });
 			assert.ok(Date.now() - started < 500, `${name} took ${Date.now() - started} ms`);
 		}
 		assert.equal(attempts("far-once"), 1);
@@ -97,7 +97,7 @@ test("one attempt at a time, of at most 20 s, whose failure answers for the envi
 	const target = { backend: "ssh", host: "far-hang" };
 	mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
 	try {
-		const failure = { message: "ssh:far-hang did not answer." };
+		const failure = { message: "Failed to reach execution environment: timed out" };
 		const first = reach(target);
 		const second = run(target, "true");
 		for (let i = 0; i < 100 && attempts("far-hang") === 0; i++) await realDelay(20);
@@ -132,7 +132,7 @@ test("a turn in an environment that went away keeps the project context last rea
 		await session.prompt("second");
 		assert.match(lastTurn().context, /Remote project rule 7f3a\./);
 		assert.match(lastTurn().env, /^Execution environment: ssh:far-context\. /);
-		await assert.rejects(callTool(session, "read", { path: "a.txt" }), /Operation timed out/);
+		await assert.rejects(callTool(session, "read", { path: "a.txt" }), { message: "Failed to reach execution environment: ssh: connect to host far-context port 22: Operation timed out" });
 	} finally {
 		session.dispose();
 	}

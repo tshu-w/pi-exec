@@ -21,7 +21,7 @@ import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { createUserBashOperations, executeBash } from "./bash.ts";
 import { loadContextFiles } from "./context.ts";
-import { exec, run, shellQuote } from "./exec.ts";
+import { exec, run, shellQuote, Unreachable } from "./exec.ts";
 import { createEditOperations, createFindOperations, createLsOperations, createReadOperations, createWriteOperations } from "./files.ts";
 import { grep } from "./grep.ts";
 import { type BashResultDetails, type JobRecord, Jobs, MESSAGE_TYPE, titleOf } from "./jobs.ts";
@@ -433,7 +433,7 @@ export default function (pi: ExtensionAPI) {
 			try {
 				env = await resolveEnvironment(spec);
 			} catch (error) {
-				notify(ctx, `Failed to enable execution environment: ${error instanceof Error ? error.message : String(error)}`, "error");
+				notify(ctx, `Failed to enable execution environment: ${error instanceof Unreachable ? error.reason : error instanceof Error ? error.message : String(error)}`, "error");
 				return;
 			}
 			// Looked at again, as a turn may have started while the environment was reached.
@@ -471,7 +471,7 @@ export default function (pi: ExtensionAPI) {
 				if (event.reason === "startup") announceEnabled(ctx, env);
 				return;
 			} catch (error) {
-				const reason = error instanceof Error ? error.message : String(error);
+				const reason = error instanceof Unreachable ? error.reason : error instanceof Error ? error.message : String(error);
 				const message = unavailableMessage(flag, reason);
 				setState({ kind: "unavailable", error: message }, ctx);
 				persist(ctx);
