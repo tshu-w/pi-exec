@@ -77,6 +77,33 @@ test("find stops at the match limit, including when more paths arrive in the sam
 	assert.equal(mock.emitted, 2);
 });
 
+test("find ignores buffered chunks emitted after the match limit is reached", async (t) => {
+	t.mock.method(childProcess, "spawn", (_file, args) => {
+		const script = String(args.at(-1));
+		const probe = script.includes("uname -s");
+		const reach = script === "sh -c 'true'";
+		const child = new EventEmitter();
+		child.stdout = new EventEmitter();
+		child.stderr = new EventEmitter();
+		child.kill = () => true;
+		queueMicrotask(() => {
+			if (probe) return void (child.stdout.emit("data", Buffer.from(PROBE)), child.emit("close", 0));
+			if (reach) return void child.emit("close", 0);
+			child.stdout.emit("data", Buffer.from("/work/first.ts\n"));
+			child.stdout.emit("data", Buffer.from("/work/second.ts"));
+			child.stdout.emit("data", Buffer.from("\n"));
+			child.emit("close", null);
+		});
+		return child;
+	});
+	syncBuiltinESMExports();
+	t.after(() => {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	});
+	assert.deepEqual(await createFindOperations({ target }).glob("*.ts", root, { limit: 1 }), ["/work/first.ts"]);
+});
+
 test("find propagates external cancellation even with a partial UTF-8 path buffered", async (t) => {
 	const controller = new AbortController();
 	const mock = mockStdout(t, [Buffer.from("/work/ok.ts\n"), Buffer.from("/work/中").subarray(0, 8), Buffer.from("ignored.ts\n")], {

@@ -2,7 +2,7 @@ import "./isolated.mjs";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -137,4 +137,64 @@ test("a caller that aborts while the tool is downloaded stops waiting, and the d
 	assert.equal(readFileSync(join(home, ".pi", "agent", "bin", "fd"), "utf8"), "#!/bin/sh\necho managed fd\n");
 	// One download for both: the release (except for fd, pinned on darwin/x64) and the archive.
 	assert.equal(globalThis.fetch.mock.callCount(), process.platform === "darwin" && process.arch === "x64" ? 1 : 2);
+});
+
+test("aborting after download resolves but before await resumes skips readFileSync and throws Operation cancelled.", async (t) => {
+	cache(t);
+	environment(t);
+	const controller = new AbortController();
+	const realRead = fs.readFileSync;
+	let readCount = 0;
+	t.mock.method(fs, "readFileSync", (...args) => {
+		readCount++;
+		return realRead(...args);
+	});
+	let probed = false;
+	const envSpawn = childProcess.spawn;
+	t.mock.method(childProcess, "spawn", (...args) => {
+		const child = envSpawn(...args);
+		if (String(args[1]?.at(-1)).includes("uname -s")) child.on("close", () => { probed = true; });
+		return child;
+	});
+	syncBuiltinESMExports();
+	const origRemove = controller.signal.removeEventListener.bind(controller.signal);
+	controller.signal.removeEventListener = (...args) => {
+		origRemove(...args);
+		if (probed) controller.abort();
+	};
+	await assert.rejects(ensureRemoteTool(target, "rg", controller.signal), { message: "Operation cancelled." });
+	assert.equal(readCount, 0);
+});
+
+test("aborting right after remote probe finishes throws Operation cancelled. without fetching", async (t) => {
+	cache(t);
+	t.mock.method(globalThis, "fetch", async () => { throw new Error("unexpected fetch"); });
+	const controller = new AbortController();
+	const probeOut = process.platform === "darwin" ? "\n/home/u/.pi/agent/bin\nLinux\nx86_64\n-\n" : "\n/home/u/.pi/agent/bin\nDarwin\narm64\n-\n";
+	let probeDone = false;
+	t.mock.method(childProcess, "spawn", () => {
+		const child = new EventEmitter();
+		child.stdout = new EventEmitter();
+		child.stderr = new EventEmitter();
+		child.kill = () => true;
+		queueMicrotask(() => {
+			child.stdout.emit("data", Buffer.from(probeOut));
+			probeDone = true;
+			child.emit("close", 0);
+		});
+		return child;
+	});
+	syncBuiltinESMExports();
+	t.after(() => {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	});
+	const origRemove = controller.signal.removeEventListener.bind(controller.signal);
+	controller.signal.removeEventListener = (...args) => {
+		origRemove(...args);
+		if (probeDone) controller.abort();
+	};
+	await assert.rejects(ensureRemoteTool(target, "fd", controller.signal), { message: "Operation cancelled." });
+	assert.equal(controller.signal.aborted, true);
+	assert.equal(globalThis.fetch.mock.callCount(), 0);
 });

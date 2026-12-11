@@ -156,3 +156,60 @@ test("oversized single line ending with newline keeps tail bytes and valid line 
 		session.dispose();
 	}
 });
+
+test("oversized line followed by whitespace line reports the truncated line number and byte length", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-oversized-blank-"));
+	const session = await start(cwd);
+	const partialBeforeBlank = pi.truncateTail(`${"a".repeat(pi.DEFAULT_MAX_BYTES + 1)}\n \n`, { maxLines: pi.DEFAULT_MAX_LINES, maxBytes: pi.DEFAULT_MAX_BYTES }).lastLinePartial;
+	try {
+		await callTool(session, "bash", { command: `perl -e 'print "a" x 210000, "\\n \\n"'`, background: true });
+		const [message] = await notifications(session, 1);
+		const output = textOf(message.content);
+		assert.equal(message.details.truncation.totalLines, 2);
+		if (partialBeforeBlank) {
+			assert.ok(output.includes(`\n\n${"a".repeat(50 * 1024 - 2)}\n \n\n`));
+			assert.match(output, /\[Showing last 50\.0KB of line 1 \(line is 205\.1KB\)\. Full output: .+\]\n<\/bash-result>$/);
+			assert.equal(message.details.truncation.outputLines, 2);
+			assert.equal(message.details.truncation.lastLinePartial, true);
+
+			await callTool(session, "bash", { command: `perl -e 'print "a" x 210000, "\\n", " " x 50175, "\\n"'`, background: true });
+			const [, largeBlank] = await notifications(session, 2);
+			const largeOut = textOf(largeBlank.content);
+			assert.ok(largeOut.includes(`\n\n${"a".repeat(1024)}\n${" ".repeat(50175)}\n\n`));
+			assert.match(largeOut, /\[Showing last 1\.0KB of line 1 \(line is 205\.1KB\)\. Full output: .+\]\n<\/bash-result>$/);
+			assert.equal(largeBlank.details.truncation.outputLines, 2);
+			assert.equal(largeBlank.details.truncation.lastLinePartial, true);
+		} else {
+			assert.match(output, /\[Showing lines 2-2 of 2 \(50\.0KB limit\)\. Full output: .+\]\n<\/bash-result>$/);
+			assert.equal(message.details.truncation.outputLines, 1);
+			assert.equal(message.details.truncation.lastLinePartial, false);
+		}
+	} finally {
+		session.dispose();
+	}
+});
+
+test("persist failure during auto-background keeps log already published by progress update", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-persist-fail-"));
+	const session = await start(cwd);
+	let publishedLog;
+	try {
+		const origAppend = session.sessionManager.appendCustomEntry.bind(session.sessionManager);
+		session.sessionManager.appendCustomEntry = (type, data) => {
+			if (type === "bash-job") throw new Error("persist failed");
+			return origAppend(type, data);
+		};
+		const id = "persist-fail-1";
+		const def = session.getToolDefinition("bash");
+		await assert.rejects(
+			def.execute(id, { command: `perl -e 'print "x" x 60000, "\\n"'; sleep 3` }, undefined, (update) => {
+				if (update.details?.fullOutputPath) publishedLog = update.details.fullOutputPath;
+			}, session.extensionRunner.createToolContext(id)),
+			/persist failed/,
+		);
+		assert.ok(publishedLog);
+		assert.equal(existsSync(publishedLog), true);
+	} finally {
+		session.dispose();
+	}
+});
