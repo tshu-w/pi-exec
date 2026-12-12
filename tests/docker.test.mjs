@@ -5,8 +5,9 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { initAgentDir, waitUntil } from "./helpers.mjs";
 
-process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "pi-exec-home-"));
+initAgentDir("pi-exec-home-");
 const { pi, ai, textOf, createSession, callTool, notifications } = await import("./pi.mjs");
 
 const IMAGE = process.env.PI_EXEC_TEST_IMAGE ?? "alpine:3";
@@ -34,8 +35,7 @@ async function startSession(options = {}) {
 		prompts.push(Object.values(system?.sections ?? {}).join("\n"));
 		return ai.fauxAssistantMessage("ok");
 	};
-	const sessionManager = options.sessionManager ?? pi.SessionManager.create(cwd, join(cwd, "sessions"));
-	const session = await createSession({ cwd, route, sessionManager, tools: ["read", "write", "edit", "bash", "grep", "find", "ls"] });
+	const session = await createSession({ cwd, route, sessionManager: options.sessionManager, tools: ["read", "write", "edit", "bash", "grep", "find", "ls"] });
 	return { cwd, session, prompts };
 }
 
@@ -114,7 +114,7 @@ test("a command ends with its shell, and timeout stops every process it started"
 
 	await assert.rejects(callTool(session, "bash", { command: "sleep 300 & echo $! > /work/child.pid; sleep 300", timeout: 1 }), /timed out after 1 seconds/);
 	const child = sh("cat /work/child.pid").trim();
-	for (let i = 0; i < 50 && alive(child); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+	await waitUntil(() => !alive(child), { intervalMs: 100 });
 	assert.equal(alive(child), false);
 	session.dispose();
 });

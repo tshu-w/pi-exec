@@ -5,9 +5,10 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { initAgentDir, waitUntil } from "./helpers.mjs";
 
-process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "pi-exec-home-"));
-const { pi, ai, textOf, createSession, callTool, notifications } = await import("./pi.mjs");
+initAgentDir("pi-exec-home-");
+const { textOf, createSession, callTool, notifications } = await import("./pi.mjs");
 
 const HOST = process.env.PI_EXEC_TEST_SSH ?? "localhost";
 const ssh = (script) => execFileSync("ssh", ["-o", "BatchMode=yes", HOST, script], { encoding: "utf8" });
@@ -28,12 +29,7 @@ after(() => {
 
 test("tools run on the SSH host, and timeout stops every process", { skip: !sshReady && `ssh ${HOST} is not available` }, async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-cwd-"));
-	const session = await createSession({
-		cwd,
-		route: () => ai.fauxAssistantMessage("ok"),
-		sessionManager: pi.SessionManager.create(cwd, join(cwd, "sessions")),
-		tools: ["read", "write", "bash", "grep", "find"],
-	});
+	const session = await createSession({ cwd, tools: ["read", "write", "bash", "grep", "find"] });
 	await session.prompt(`/env ssh:${HOST}:${root}`);
 
 	await callTool(session, "write", { path: "out.txt", content: "it's $HOME\n" });
@@ -58,7 +54,7 @@ test("tools run on the SSH host, and timeout stops every process", { skip: !sshR
 
 	await assert.rejects(callTool(session, "bash", { command: `sleep 300 & echo $! > ${root}/child.pid; sleep 300`, timeout: 1 }), /timed out after 1 seconds/);
 	const child = ssh(`cat ${root}/child.pid`).trim();
-	for (let i = 0; i < 50 && alive(child); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+	await waitUntil(() => !alive(child), { intervalMs: 100 });
 	assert.equal(alive(child), false);
 	session.dispose();
 });
