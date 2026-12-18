@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, getAgentDir, getShellConfig, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, formatSize, getAgentDir, getShellConfig, SettingsManager, truncateHead } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { exec, run, shellQuote, Unreachable } from "./exec.ts";
@@ -12,7 +12,7 @@ import { type BashResultDetails, createUserBashOperations, executeBash, type Job
 import { type Environment, expandHome, formatAddress, formatEnvironment, formatTarget, parseEnvironment, sameTarget, type Target, USAGE } from "./target.ts";
 import { registerJobsUi, renderBashResult } from "./ui.ts";
 
-const ENTRY_TYPE = "env-state", JOB_ENTRY_TYPE = "bash-job", DEFAULT_BG_SECS = 120;
+const ENTRY_TYPE = "env-state", JOB_ENTRY_TYPE = "bash-job", DEFAULT_BG_SECS = 120, DIFF_MAX_LINES = 200, DIFF_MAX_BYTES = 10 * 1024;
 const LOST_RESULT = "Outcome unknown after restart; the command may still be running. Check before retrying.";
 const ENV_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"];
 const CONTEXT_FILES = "AGENTS.override.md AGENTS.md AGENTS.MD CLAUDE.md CLAUDE.MD";
@@ -107,11 +107,25 @@ export default function (pi: ExtensionAPI) {
 		for (const { id, pgid, log } of lost.values()) pi.appendEntry<JobRecord>(JOB_ENTRY_TYPE, { event: "ended", id, pgid, log });
 	};
 
-	const fsTools: Array<[any, (o: { target: Target; signal?: AbortSignal }) => any, boolean?, ((r: any) => any)?]> = [
-		[createReadToolDefinition, createReadOperations], [createWriteToolDefinition, createWriteOperations], [createEditToolDefinition, createEditOperations], [createLsToolDefinition, createLsOperations, false],
+	const fsTools: Array<[any, (o: { target: Target; signal?: AbortSignal }) => any, boolean?, ((r: any, params: any) => any)?]> = [
+		[createReadToolDefinition, createReadOperations, undefined, (res, params) => {
+			if (res.content.some((part: { type: string }) => part.type === "image")) for (const part of res.content) if (part.type === "text" && part.text.startsWith("Read image file [")) part.text = `Read image file ${params.path} ${part.text.slice("Read image file ".length)}`;
+			return res;
+		}],
+		[createWriteToolDefinition, createWriteOperations],
+		[createEditToolDefinition, createEditOperations, undefined, (res) => {
+			const diff = res.details?.diff, [part] = res.content;
+			if (typeof diff !== "string" || !diff || part?.type !== "text") return res;
+			const t = truncateHead(diff, { maxLines: DIFF_MAX_LINES, maxBytes: DIFF_MAX_BYTES }), limit = formatSize(DIFF_MAX_BYTES);
+			part.text += !t.truncated ? `\n\n${diff}` : t.firstLineExceedsLimit || !t.outputLines ? `\n\n[Diff omitted (${limit} limit)]`
+				: `\n\n${t.content}\n\n[Showing ${t.outputLines} of ${t.totalLines} diff lines${t.truncatedBy === "bytes" ? ` (${limit} limit)` : ""}]`;
+			return res;
+		}],
+		[createLsToolDefinition, createLsOperations, false],
 		[createFindToolDefinition, createFindOperations, false, (res) => {
-			const limit = res.details?.resultLimitReached, [part] = res.content;
-			if (limit && part?.type === "text") { const m = `\n\n[${limit} results limit reached`, end = part.text.lastIndexOf(m) + m.length; part.text = `${part.text.slice(0, end)}. Use limit=${limit * 2} for more, or refine pattern${part.text.slice(end)}`; }
+			const limit = res.details?.resultLimitReached, [part] = res.content, m = `\n\n[${limit} results limit reached`;
+			const end = part?.type === "text" ? part.text.lastIndexOf(m) : -1;
+			if (limit && end !== -1 && !part.text.startsWith(". Use limit=", end + m.length)) part.text = `${part.text.slice(0, end + m.length)}. Use limit=${limit * 2} for more, or refine pattern${part.text.slice(end + m.length)}`;
 			return res;
 		}],
 	];
@@ -120,9 +134,8 @@ export default function (pi: ExtensionAPI) {
 			...createDef(initialCwd), ...(defaultActive !== undefined && { defaultActive }),
 			async execute(id: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: ExtensionToolContext) {
 				const env = current();
-				if (!env) return createDef(ctx.cwd).execute(id, params, signal, onUpdate, ctx);
-				const res = await createDef(env.cwd, { operations: createOps({ target: env.target, signal }) }).execute(id, params.path === undefined ? params : { ...params, path: expandHome(params.path, env.home) }, signal, onUpdate, { ...ctx, cwd: env.cwd });
-				return post ? post(res) : res;
+				const res = !env ? await createDef(ctx.cwd).execute(id, params, signal, onUpdate, ctx) : await createDef(env.cwd, { operations: createOps({ target: env.target, signal }) }).execute(id, params.path === undefined ? params : { ...params, path: expandHome(params.path, env.home) }, signal, onUpdate, { ...ctx, cwd: env.cwd });
+				return post ? post(res, params) : res;
 			},
 		});
 	}
@@ -134,7 +147,7 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 	const baseBash = createBashToolDefinition(initialCwd);
-	const describeBash = () => `${baseBash.description.replace("Optionally provide a timeout in seconds.", `$& Without one, a command still running after ${backgroundAfterSecs} seconds moves to the background.`)} When a background command ends, you receive a notification with the result.`;
+	const describeBash = () => `${baseBash.description.replace("truncated to last ", "truncated to ").replace("Optionally provide a timeout in seconds.", `$& Without one, a command still running after ${backgroundAfterSecs} seconds moves to the background.`)} When a background command ends, you receive a notification with the result.`;
 	const bash = {
 		...baseBash, description: describeBash(),
 		parameters: Type.Object({ ...baseBash.parameters.properties, background: Type.Optional(Type.Boolean({ description: "Whether to return at once and run the command in the background (default: false)" })) }),

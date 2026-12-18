@@ -31,9 +31,9 @@ test("a long command moves to the background, and its notification follows Pi's 
 		assert.equal(moved.structuredContent, undefined);
 
 		const [message] = await notifications(session, 1);
-		const lines = Array.from({ length: 2000 }, (_, i) => i + 1001).join("\n");
+		const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => i + from).join("\n");
 		assert.match(textOf(message.content), new RegExp(`^<bash-result pgid="${pgid}" status="failed">\nCommand: sleep 1.5; seq 1 3000; exit 1\nWall time [\\d.]+ seconds\nOutput:\n\n`));
-		assert.ok(textOf(message.content).endsWith(`\n\n${lines}\n\n[Showing lines 1001-3000 of 3000. Full output: ${fullOutputPath}]\n\nCommand exited with code 1\n</bash-result>`));
+		assert.ok(textOf(message.content).endsWith(`\n\n${range(1, 666)}\n\n[... 1000 lines (4.6KB) omitted ...]\n\n${range(1667, 3000)}\n\n[Showing lines 1-666 and 1667-3000 of 3000. Full output: ${fullOutputPath}]\n\nCommand exited with code 1\n</bash-result>`));
 		assert.deepEqual(Object.keys(message.details).sort(), ["command", "fullOutputPath", "id", "pgid", "seconds", "status", "truncation"]);
 		assert.equal(readFileSync(fullOutputPath, "utf8").split("\n").length, 3001);
 

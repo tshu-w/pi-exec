@@ -8,7 +8,7 @@ A `bash` command runs in the foreground or the background, locally, in a Docker 
 
 #### `description`
 
-Pi's `bash` description, with this after its `Optionally provide a timeout in seconds.`, where `<N>` is `backgroundAfterSecs` (§2):
+Pi's `bash` description, with `last ` removed from its truncation note, this after its `Optionally provide a timeout in seconds.`, where `<N>` is `backgroundAfterSecs` (§2):
 
 ```text
 Without one, a command still running after <N> seconds moves to the background.
@@ -62,13 +62,13 @@ Output:
 
 <output>
 
-[Showing lines 1801-3800 of 3800. Full output: /tmp/pi-bash-a1b2c3/output.log]
+[Showing lines 1-666 and 2467-3800 of 3800. Full output: /tmp/pi-bash-a1b2c3/output.log]
 
 Command exited with code 1
 </bash-result>
 ```
 
-`Command` is the first line, followed by ` …` if there are more. The output is truncated as in Pi's `bash`.
+`Command` is the first line, followed by ` …` if there are more. Output collapses `\r` progress overwrites and truncates long output to the first 1/3 and last 2/3 within Pi's limits.
 
 Each `status` maps to a last line:
 

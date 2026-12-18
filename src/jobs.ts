@@ -6,7 +6,7 @@ import { formatTarget, type Target } from "./target.ts";
 
 export const MESSAGE_TYPE = "bash-result";
 const RECONNECT_MS = 2000, RECONNECT_MAX_MS = 60_000, LOST_AFTER_MS = 5 * 60_000, STOP_WAIT_MS = 2000, START_WAIT_MS = 15_000;
-const MOVED = "pi-exec:moved", ENVIRONMENT_CHANGED = "pi-exec:environment-changed", TAIL_WINDOW = DEFAULT_MAX_BYTES * 2;
+const MOVED = "pi-exec:moved", ENVIRONMENT_CHANGED = "pi-exec:environment-changed";
 
 const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
 	const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
@@ -14,83 +14,132 @@ const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) 
 	signal?.addEventListener("abort", done, { once: true });
 });
 
-export class Tail {
-	private decoder = new TextDecoder();
-	private text = ""; private bytes = 0; private startsAtLine = true;
-	private totalBytes = 0; private completedLines = 0; private openLine = false; private openHasContent = false;
+const HEAD_LINES = Math.floor(DEFAULT_MAX_LINES / 3), HEAD_BYTES = Math.floor(DEFAULT_MAX_BYTES / 3);
+const TAIL_LINES = DEFAULT_MAX_LINES - HEAD_LINES, TAIL_BYTES = DEFAULT_MAX_BYTES - HEAD_BYTES;
+type Line = { text: string; bytes: number };
+const DROPPED: Line = { text: "", bytes: 0 };
+type Formatted = { text: string; truncation?: TruncationResult };
+
+const clipStart = (text: string, bytes: number) => {
+	const buf = Buffer.from(text);
+	let start = Math.max(0, buf.length - bytes);
+	while (start < buf.length && (buf[start]! & 0xc0) === 0x80) start++;
+	return buf.subarray(start).toString();
+};
+const joinLines = (lines: Line[], open: boolean) => `${lines.map((l) => l.text).join("\n")}${lines.length && !open ? "\n" : ""}`;
+
+/** A command's output with `\r` progress overwrites collapsed, keeping its first lines and a rolling tail in bounded memory. */
+export class Output {
+	private decoder = new TextDecoder(); private cr = false;
+	private head: Line[] = []; private headBytes = 0; private headBy?: "lines" | "bytes";
+	private lines: Line[] = []; private first = 0; private linesBytes = 0;
+	private open = ""; private openBytes = 0; private completed = 0; private completedBytes = 0;
 	private cached?: TruncationResult;
-	lastLineBytes = 0; lastNonBlankLineBytes = 0;
 
 	append(data: Buffer): void { this.add(this.decoder.decode(data, { stream: true })); }
-	finish(): void { this.add(this.decoder.decode()); }
+	finish(): void { this.add(this.decoder.decode()); this.cr = false; }
 
-	snapshot(): TruncationResult {
-		if (this.cached) return this.cached;
-		const nl = this.startsAtLine ? -1 : this.text.indexOf("\n");
-		const after = nl === -1 ? this.text : this.text.slice(nl + 1);
-		const tail = truncateTail(after.trim() ? after : this.text, { maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES });
-		const totalLines = this.completedLines + (this.openLine ? 1 : 0);
-		const truncated = totalLines > DEFAULT_MAX_LINES || this.totalBytes > DEFAULT_MAX_BYTES;
-		return (this.cached = { ...tail, truncated, truncatedBy: truncated ? (tail.truncatedBy ?? (this.totalBytes > DEFAULT_MAX_BYTES ? "bytes" : "lines")) : null, totalLines, totalBytes: this.totalBytes, maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES });
+	/** The last lines within Pi's limits, as Pi's `bash` shows them while a command runs. */
+	snapshot(): TruncationResult { return (this.cached ??= this.tailView().t); }
+
+	/** The first 1/3 and last 2/3 within Pi's limits, with Pi's truncation notice. */
+	format(fullOutputPath: string, emptyText = "(no output)"): Formatted {
+		const totalLines = this.completed + (this.open ? 1 : 0), totalBytes = this.completedBytes + this.openBytes;
+		if (totalLines <= DEFAULT_MAX_LINES && totalBytes <= DEFAULT_MAX_BYTES) return { text: joinLines(this.retained(), !!this.open) || emptyText };
+		const h = this.head.length;
+		if (!h) return this.formatTail(fullOutputPath, emptyText);
+		// Head, tail, and the newlines after them stay within Pi's byte limit, so a truncated output always omits something.
+		const rest = this.rest(), budget = Math.min(TAIL_BYTES, DEFAULT_MAX_BYTES - this.headBytes - 2);
+		let n = 0, bytes = 0, tailBy: "lines" | "bytes" = "lines", blank = true, partial: string | undefined;
+		for (let i = rest.length - 1; i >= 0 && n < TAIL_LINES; i--) {
+			const line = rest[i]!, next = bytes + (n ? 1 : 0) + line.bytes;
+			if (next > budget) {
+				// As Pi's truncateTail: a line too long for the tail keeps its end when only blank lines follow it.
+				const room = budget - bytes - (n ? 1 : 0);
+				if (!n || (blank && room > 0 && /\S/.test(line.text))) partial = clipStart(line.text, room);
+				tailBy = "bytes"; break;
+			}
+			n++; bytes = next; blank &&= !/\S/.test(line.text);
+		}
+		const partialBytes = partial === undefined ? 0 : Buffer.byteLength(partial), partialLine = totalLines - n, long = rest[rest.length - 1 - n];
+		const shown = n + (partial === undefined ? 0 : 1), tailStart = totalLines - shown + 1, omitted = tailStart - 1 - h;
+		const keptBytes = this.headBytes + 1 + bytes + (partial === undefined ? 0 : partialBytes + (n ? 1 : 0));
+		const omittedBytes = formatSize(totalBytes - keptBytes - (this.open ? 0 : 1));
+		const lines = `${omitted} ${omitted === 1 ? "line" : "lines"}`;
+		const marker = partial === undefined ? `${lines} (${omittedBytes})` : `${omitted ? `${lines} and ` : ""}the start of line ${partialLine} (${omittedBytes})`;
+		const tail = rest.slice(rest.length - n).map((l) => l.text);
+		if (partial !== undefined) tail.unshift(partial);
+		const content = `${this.head.map((l) => l.text).join("\n")}\n\n[... ${marker} omitted ...]\n\n${tail.join("\n")}`;
+		const truncatedBy = partial !== undefined || this.headBy === "bytes" || tailBy === "bytes" ? "bytes" : "lines";
+		const truncation: TruncationResult = { content, truncated: true, truncatedBy, totalLines, totalBytes, outputLines: h + shown, outputBytes: keptBytes, lastLinePartial: partial !== undefined, firstLineExceedsLimit: false, maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES };
+		const notice = partial !== undefined ? `Showing lines 1-${h} and the last ${formatSize(partialBytes)} of line ${partialLine} (line is ${formatSize(long!.bytes)})`
+			: `Showing lines 1-${h} and ${tailStart}-${totalLines} of ${totalLines}${truncatedBy === "bytes" ? ` (${formatSize(DEFAULT_MAX_BYTES)} limit)` : ""}`;
+		return { text: `${content}\n\n[${notice}. Full output: ${fullOutputPath}]`, truncation };
 	}
+
+	/** Pi's tail-only output, for when a first line too long for the head leaves it empty. */
+	private formatTail(fullOutputPath: string, emptyText: string): Formatted {
+		const { t, items } = this.tailView(), text = t.content || emptyText;
+		if (!t.truncated) return { text };
+		const start = t.totalLines - t.outputLines + 1;
+		const nl = t.lastLinePartial ? t.content.indexOf("\n") : -1;
+		const partialBytes = nl === -1 ? t.outputBytes : Buffer.byteLength(t.content.slice(0, nl));
+		const notice = t.lastLinePartial ? `Showing last ${formatSize(partialBytes)} of line ${start} (line is ${formatSize(items[items.length - t.outputLines]!.bytes)})`
+			: t.truncatedBy === "lines" ? `Showing lines ${start}-${t.totalLines} of ${t.totalLines}`
+			: `Showing lines ${start}-${t.totalLines} of ${t.totalLines} (${formatSize(DEFAULT_MAX_BYTES)} limit)`;
+		return { text: `${text}\n\n[${notice}. Full output: ${fullOutputPath}]`, truncation: t };
+	}
+
+	private tailView(): { t: TruncationResult; items: Line[] } {
+		const items = this.retained(), tail = truncateTail(joinLines(items, !!this.open), { maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES });
+		const totalLines = this.completed + (this.open ? 1 : 0), totalBytes = this.completedBytes + this.openBytes;
+		const truncated = totalLines > DEFAULT_MAX_LINES || totalBytes > DEFAULT_MAX_BYTES;
+		return { items, t: { ...tail, truncated, truncatedBy: truncated ? (tail.truncatedBy ?? (totalBytes > DEFAULT_MAX_BYTES ? "bytes" : "lines")) : null, totalLines, totalBytes, maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES } };
+	}
+
+	/** Kept lines after the head, with the open line. */
+	private rest(): Line[] { const rest = this.lines.slice(this.first); if (this.open) rest.push({ text: this.open, bytes: this.openBytes }); return rest; }
+	/** Every kept line, the head included while no line after it was dropped. */
+	private retained(): Line[] { return this.first ? this.rest() : [...this.head, ...this.rest()]; }
 
 	private add(text: string): void {
+		if (this.cr) { text = `\r${text}`; this.cr = false; }
 		if (!text) return;
 		this.cached = undefined;
-		const bytes = Buffer.byteLength(text);
-		this.totalBytes += bytes; this.text += text; this.bytes += bytes;
-		if (this.bytes > TAIL_WINDOW * 2) {
-			const buf = Buffer.from(this.text);
-			let start = buf.length - TAIL_WINDOW;
-			while (start < buf.length && (buf[start]! & 0xc0) === 0x80) start++;
-			this.startsAtLine = buf[start - 1] === 0x0a;
-			this.text = buf.subarray(start).toString();
-			this.bytes = Buffer.byteLength(this.text);
+		let end = text.length;
+		while (end > 0 && text.charCodeAt(end - 1) === 13) end--;
+		if (end < text.length) { this.cr = true; text = text.slice(0, end); }
+		let i = 0;
+		for (const m of text.matchAll(/\r*\n|\r+/g)) {
+			this.write(text.slice(i, m.index));
+			if (m[0].endsWith("\n")) this.endLine();
+			else { this.open = ""; this.openBytes = 0; }
+			i = m.index + m[0].length;
 		}
-		const pos = text.indexOf("\n");
-		if (pos === -1) {
-			const openBytes = (this.openLine ? this.lastLineBytes : 0) + bytes;
-			this.openHasContent = (this.openLine && this.openHasContent) || /\S/.test(text);
-			this.openLine = true; this.lastLineBytes = openBytes;
-			if (this.openHasContent) this.lastNonBlankLineBytes = openBytes;
-			return;
+		this.write(text.slice(i));
+	}
+
+	private write(s: string): void {
+		if (!s) return;
+		this.open += s; this.openBytes += Buffer.byteLength(s);
+		if (this.open.length > DEFAULT_MAX_BYTES * 2) this.open = clipStart(this.open, DEFAULT_MAX_BYTES + 4);
+	}
+
+	private endLine(): void {
+		const line = { text: this.open, bytes: this.openBytes };
+		this.open = ""; this.openBytes = 0; this.completed++; this.completedBytes += line.bytes + 1;
+		if (!this.headBy) {
+			const bytes = this.headBytes + (this.head.length ? 1 : 0) + line.bytes;
+			if (this.head.length < HEAD_LINES && bytes <= HEAD_BYTES) { this.head.push(line); this.headBytes = bytes; return; }
+			this.headBy = this.head.length < HEAD_LINES ? "bytes" : "lines";
 		}
-		const prevBytes = this.openLine ? this.lastLineBytes : 0, prevHasContent = this.openLine && this.openHasContent;
-		let nlCount = 1, lastNl = pos, next: number;
-		while ((next = text.indexOf("\n", lastNl + 1)) !== -1) { lastNl = next; nlCount++; }
-		this.completedLines += nlCount;
-		const rest = text.slice(lastNl + 1);
-		let foundNonBlank = false;
-		if (rest) {
-			this.lastLineBytes = Buffer.byteLength(rest); this.openLine = true; this.openHasContent = /\S/.test(rest);
-			if (this.openHasContent) { this.lastNonBlankLineBytes = this.lastLineBytes; foundNonBlank = true; }
-		} else { this.openLine = false; this.openHasContent = false; }
-		if (!rest || !foundNonBlank) {
-			for (let end = lastNl; ;) {
-				const start = end > 0 ? text.lastIndexOf("\n", end - 1) : -1, seg = text.slice(start + 1, end);
-				const lineBytes = (start === -1 ? prevBytes : 0) + Buffer.byteLength(seg);
-				if (!rest && end === lastNl) this.lastLineBytes = lineBytes;
-				if (!foundNonBlank && ((start === -1 && prevHasContent) || /\S/.test(seg))) { this.lastNonBlankLineBytes = lineBytes; foundNonBlank = true; }
-				if (foundNonBlank || start === -1) break;
-				end = start;
-			}
-		}
+		this.lines.push(line); this.linesBytes += line.bytes + 1;
+		while (this.lines.length - this.first > 1 && (this.lines.length - this.first > DEFAULT_MAX_LINES + 1 || this.linesBytes - this.lines[this.first]!.bytes - 1 > DEFAULT_MAX_BYTES)) { this.linesBytes -= this.lines[this.first]!.bytes + 1; this.lines[this.first++] = DROPPED; }
+		if (this.first > 4096) { this.lines = this.lines.slice(this.first); this.first = 0; }
 	}
 }
 
-function formatOutput(tail: Tail, fullOutputPath: string, emptyText = "(no output)"): { text: string; truncation?: TruncationResult } {
-	const t = tail.snapshot(), text = t.content || emptyText;
-	if (!t.truncated) return { text };
-	const start = t.totalLines - t.outputLines + 1;
-	const nl = t.lastLinePartial ? t.content.indexOf("\n") : -1;
-	const partialBytes = nl === -1 ? t.outputBytes : Buffer.byteLength(t.content.slice(0, nl));
-	const lineBytes = t.outputLines > 1 ? tail.lastNonBlankLineBytes : tail.lastLineBytes;
-	const notice = t.lastLinePartial ? `Showing last ${formatSize(partialBytes)} of line ${start} (line is ${formatSize(lineBytes)})`
-		: t.truncatedBy === "lines" ? `Showing lines ${start}-${t.totalLines} of ${t.totalLines}`
-		: `Showing lines ${start}-${t.totalLines} of ${t.totalLines} (${formatSize(DEFAULT_MAX_BYTES)} limit)`;
-	return { text: `${text}\n\n[${notice}. Full output: ${fullOutputPath}]`, truncation: t };
-}
-
+const STATUS = /(?:^|\n\n)(Command (?:aborted|exited with code -?\d+|timed out after [^\n]*|terminated without an exit code))$/;
 const appendStatus = (text: string, status?: string) => (!status ? text : `${text ? `${text}\n\n` : ""}${status}`);
 const stillRunning = ({ pgid, log }: Detached) => `The command may still be running (process group ${pgid}). Check before retrying. Full output: ${log}`;
 const ENDINGS = { aborted: "Cancelled by the user.", environment: "Cancelled by the system: the environment changed." };
@@ -100,7 +149,7 @@ export type StopReason = "aborted" | "timeout" | "environment" | "session";
 export type BashResultDetails = { id: string; pgid: number; command: string; status: Exclude<JobStatus, "running">; seconds: number; truncation?: TruncationResult; fullOutputPath?: string };
 export type JobRecord = { id: string; pgid: number; log: string } & ({ event: "started"; command: string; environment?: string } | { event: "ended" });
 export type Job = {
-	readonly id: string; readonly tail: Tail; readonly startedAt: number; readonly client: AbortController; readonly target: Target | undefined; readonly command: string; readonly timeout?: number;
+	readonly id: string; readonly tail: Output; readonly startedAt: number; readonly client: AbortController; readonly target: Target | undefined; readonly command: string; readonly timeout?: number;
 	detached?: Detached; endedAt?: number; status: JobStatus; ending?: string; exitCode?: number | null; reason?: StopReason; background: boolean;
 	started: Promise<Detached>; ended: Promise<void>; onData?: (d: Buffer) => void; offset: number; timer?: NodeJS.Timeout; cancelStart: (e: Error) => void;
 	cancelledAtStart: boolean; stopping?: Promise<void>; unconfirmed: boolean;
@@ -108,7 +157,7 @@ export type Job = {
 export type StartedJob = Job & { detached: Detached };
 
 export const titleOf = (cmd: string) => { const nl = cmd.indexOf("\n"); return nl === -1 ? cmd : `${cmd.slice(0, nl)} …`; };
-export const jobResult = (job: Job) => { const out = formatOutput(job.tail, job.detached?.log ?? "", job.reason && job.reason !== "session" ? "" : "(no output)"); return { ...out, text: appendStatus(out.text, job.ending) }; };
+export const jobResult = (job: Job) => { const out = job.tail.format(job.detached?.log ?? "", job.reason && job.reason !== "session" ? "" : "(no output)"); return { ...out, text: appendStatus(out.text, job.ending) }; };
 
 const isStarted = (job: Job): job is StartedJob => job.detached !== undefined;
 const keyOf = (t?: Target) => (t ? formatTarget(t) : "local");
@@ -123,7 +172,7 @@ export class Jobs {
 	start(target: Target | undefined, options: Omit<LaunchOptions, "onStart" | "onData" | "signal">, timeout?: number): Job {
 		let onStart!: (d: Detached) => void, cancelStart!: (e: Error) => void;
 		const started = new Promise<Detached>((res, rej) => { onStart = res; cancelStart = rej; });
-		const job: Job = { id: randomUUID(), tail: new Tail(), startedAt: Date.now(), client: new AbortController(), target, command: options.command, timeout, status: "running", background: false, started, ended: Promise.resolve(), offset: 0, cancelStart, cancelledAtStart: false, unconfirmed: false };
+		const job: Job = { id: randomUUID(), tail: new Output(), startedAt: Date.now(), client: new AbortController(), target, command: options.command, timeout, status: "running", background: false, started, ended: Promise.resolve(), offset: 0, cancelStart, cancelledAtStart: false, unconfirmed: false };
 		this.running.add(job);
 		const onData = (d: Buffer) => { job.offset += d.length; job.tail.append(d); job.onData?.(d); if (job.background) this.changed("output", job); };
 		const failStart = (e: unknown) => { clearTimeout(job.timer); this.running.delete(job); job.cancelStart(e instanceof Error ? e : new Error(String(e))); };
@@ -258,36 +307,45 @@ export async function executeBash(
 	jobs: Jobs, target: Target | undefined, cwd: string, options: BashOptions & { started?: boolean; commandPrefix?: string },
 	id: string, params: { command: string; timeout?: number }, signal: AbortSignal | undefined, onUpdate: ((r: any) => void) | undefined, ctx: ExtensionToolContext,
 ): Promise<ToolResult> {
-	let job: Job | undefined, localPath: string | undefined;
+	let job: Job | undefined, localPath: string | undefined, truncated = false;
 	const tool = createBashToolDefinition(cwd, { commandPrefix: options.commandPrefix, operations: createBashOps(jobs, target, { ...options, onJob: (j) => (job = j) }) });
 	const relocate = (t: string) => (localPath && job?.detached ? t.replaceAll(localPath, job.detached.log) : t);
-	const discardLog = () => { if (job?.detached && !localPath) void removeLog(target, job.detached.log); };
+	const withOutput = (log: string, status?: string) => {
+		const out = job!.tail.format(log, status && /^Command (aborted|timed out)/.test(status) ? "" : "(no output)");
+		truncated = !!out.truncation;
+		return { text: appendStatus(out.text, status), truncation: out.truncation };
+	};
 	try {
 		const res = await tool.execute(id, { command: params.command, timeout: params.timeout }, signal, (p: ToolResult) => {
 			localPath = p.details?.fullOutputPath ?? localPath;
 			if (localPath && job?.detached) p.details.fullOutputPath = job.detached.log;
 			onUpdate?.(p);
 		}, ctx) as ToolResult;
-		localPath = res.details?.fullOutputPath ?? localPath; discardLog();
-		if (localPath && job?.detached) {
-			for (const b of res.content) if (b.type === "text" && b.text) b.text = relocate(b.text);
-			res.details.fullOutputPath = job.detached.log;
-			if (res.structuredContent?.full_output_path) res.structuredContent.full_output_path = job.detached.log;
-		}
+		localPath = res.details?.fullOutputPath ?? localPath;
+		if (!job?.detached) return res;
+		const { log } = job.detached, block = res.content.find((b) => b.type === "text"), status = res.isError ? block?.text.match(STATUS) : undefined;
+		if (block && (!res.isError || status)) {
+			const { text, truncation } = withOutput(log, status?.[1]);
+			block.text = text;
+			res.details = truncation ? { truncation, fullOutputPath: log } : undefined;
+		} else for (const b of res.content) if (b.type === "text" && b.text) b.text = relocate(b.text);
+		if (!localPath && !truncated) void removeLog(target, log);
+		if (res.structuredContent?.full_output_path) res.structuredContent.full_output_path = log;
 		return res;
 	} catch (err) {
 		if (!(err instanceof Error) || !job) throw err;
 		const still = (job.unconfirmed || job.status === "running") && job.detached ? stillRunning(job.detached) : undefined;
 		if (err.message === ENVIRONMENT_CHANGED) {
-			const { text, truncation } = formatOutput(job.tail, job.detached?.log ?? "", "");
+			const { text, truncation } = job.tail.format(job.detached?.log ?? "", "");
 			if (!truncation && job.detached && !still) void removeLog(target, job.detached.log);
 			throw new Error(appendStatus(appendStatus(text, ENDINGS.environment), still));
 		}
 		if (!job.detached) throw err;
 		const { pgid, log } = job.detached;
 		if (err.message === MOVED) return { content: [{ type: "text", text: `${options.started ? "Command started" : "Command moved to the background"} (process group ${pgid}). Full output: ${log}` }], details: { pgid, fullOutputPath: log } };
-		if (still) throw new Error(appendStatus(relocate(err.message), still));
-		if (!localPath) { const clean = removeLog(target, log); if (!target) await clean; }
-		throw new Error(relocate(err.message));
+		const status = err.message.match(STATUS), message = status ? withOutput(log, status[1]).text : relocate(err.message);
+		if (still) throw new Error(appendStatus(message, still));
+		if (!localPath && !truncated) { const clean = removeLog(target, log); if (!target) await clean; }
+		throw new Error(message);
 	} finally { if (localPath) await rm(localPath, { force: true }); }
 }

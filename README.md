@@ -1,7 +1,7 @@
 # Pi Exec
 
-Pi Exec runs Pi's tools in a Docker container or on an SSH host while Pi
-stays local. It also runs long commands in the background.
+Pi Exec runs Pi's built-in tools in a Docker container or on an SSH host while
+Pi stays local, moves long commands to the background, and refines tool output.
 
 ```bash
 pi install git:github.com/tshu-w/pi-exec
@@ -37,6 +37,15 @@ the same environment, resolve `cwd` there, and cannot be disowned.
 Pi Exec moves a `bash` command without a timeout to the background if it is
 still running after `backgroundAfterSecs` and notifies the model when it ends.
 `/jobs` lists background commands. See [docs/BACKGROUND.md](docs/BACKGROUND.md).
+
+Tool output refinements (inspired by Hugging Face's
+[Oppi](https://huggingface.co/blog/harness-hub/introducing-oppi-a-pi-plugin-optimized-for-the-har))
+apply both locally and in remote environments:
+- `bash` collapses `\r` progress overwrites and truncates long output to the
+  first 1/3 and last 2/3 within Pi's limits, for both foreground results and
+  background notifications.
+- `edit` appends the diff (up to 200 lines or 10 KB) to its result.
+- `read` includes the file path when returning an image.
 
 ## Configuration
 
