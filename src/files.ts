@@ -20,7 +20,7 @@ async function access({ target, signal }: Ops, p: string, ...tests: string[]): P
 	const q = shellQuote(p);
 	let stderr = "";
 	// Missing: ENOENT only when the nearest existing parent is a folder one can search, as Node reports it.
-	const missing = `d=$(dirname -- ${q}); while [ ! -e "$d" ]; do d=$(dirname -- "$d"); done; [ -d "$d" ] || exit 5; [ -x "$d" ] || exit 4; exit 3`;
+	const missing = `d=${q}; while :; do case $d in */*) d=\${d%/*}; [ -n "$d" ] || d=/ ;; *) d=. ;; esac; [ -e "$d" ] && break; done; [ -d "$d" ] || exit 5; [ -x "$d" ] || exit 4; exit 3`;
 	const code = await run(target, `[ -e ${q} ] || { ${missing}; }; ${tests.map((t) => `[ ${t} ${q} ] || exit 4`).join("; ")}`, { signal, onStderrText: (t) => void (stderr += t) });
 	// With their codes, as Node's: Pi tries a path's other spellings only after ENOENT.
 	if (code === 3) throw Object.assign(new Error(`ENOENT: no such file or directory, access '${p}'`), { code: "ENOENT" });
