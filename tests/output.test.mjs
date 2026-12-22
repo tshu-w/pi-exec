@@ -10,6 +10,10 @@ import { initAgentDir, installFakeSsh } from "./helpers.mjs";
 initAgentDir("pi-exec-output-home-");
 installFakeSsh();
 const { textOf, createSession, callTool } = await import("./pi.mjs");
+const { VERSION } = await import("@earendil-works/pi-coding-agent");
+const [major, minor] = VERSION.split(".").map(Number);
+// Pi 1.11.0 and later.
+const newPi = major > 1 || (major === 1 && minor >= 11);
 const { Output } = await import("../src/jobs.ts");
 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => i + from).join("\n");
@@ -166,19 +170,21 @@ for (const remote of [false, true]) {
 		});
 	});
 
-	test(`read names the path of an image it returns ${where}`, async (t) => {
+	test(`read returns an image as Pi's read does ${where}`, async (t) => {
 		await withSession(t, remote, async ({ cwd, session }) => {
 			writeFileSync(join(cwd, "dot.png"), png(1, 1));
 			const res = await callTool(session, "read", { path: "dot.png" });
-			assert.equal(textOf(res.content), "Read image file dot.png [image/png]");
+			// Pi names the file from 1.11.0.
+			assert.equal(textOf(res.content), newPi ? "Read image file dot.png [image/png]" : "Read image file [image/png]");
 			assert.ok(res.content.some((part) => part.type === "image"));
+		});
+	});
 
-			writeFileSync(join(cwd, "wide.png"), png(3000, 2));
-			const wide = await callTool(session, "read", { path: "wide.png" });
-			assert.match(textOf(wide.content), /^Read image file wide\.png \[image\/png\]\n\S/);
-
-			writeFileSync(join(cwd, "note.txt"), "Read image file [image/png]\n");
-			assert.equal(textOf((await callTool(session, "read", { path: "note.txt" })).content), "Read image file [image/png]\n");
+	test(`read finds a file by another spelling of its name, as Pi's read does ${where}`, { skip: !newPi && "Pi tries other spellings from 1.11.0" }, async (t) => {
+		await withSession(t, remote, async ({ cwd, session }) => {
+			// A macOS screenshot's name has a narrow no-break space before PM.
+			writeFileSync(join(cwd, "Shot 1.02.03\u202FPM.txt"), "shot\n");
+			assert.equal(textOf((await callTool(session, "read", { path: "Shot 1.02.03 PM.txt" })).content), "shot\n");
 		});
 	});
 }

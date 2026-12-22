@@ -200,7 +200,7 @@ test("launch detects nocwd even when ssh prints a warning banner on stderr", asy
 	);
 });
 
-test("remote grep strips a leading @ from path", async (t) => {
+test("remote grep keeps a leading @ in path, as Pi's grep does from 1.11.0", async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-exec-grep-at-"));
 	const match = JSON.stringify({ type: "match", data: { path: { text: "/work/sub/a.txt" }, line_number: 1, lines: { text: "hit\n" } } });
 	const mock = mockRemoteTool(t, { tool: "rg", stdoutChunks: [Buffer.from(`d\n${match}\n`)] });
@@ -211,8 +211,7 @@ test("remote grep strips a leading @ from path", async (t) => {
 	try {
 		const result = await callTool(session, "grep", { pattern: "hit", path: "@sub" });
 		assert.equal(result.content[0].text, "a.txt:1: hit");
-		assert.match(mock.scripts[0], /\/work\/sub/);
-		assert.doesNotMatch(mock.scripts[0], /\/work\/@sub/);
+		assert.match(mock.scripts[0], /\/work\/@sub/);
 	} finally {
 		session.dispose();
 	}

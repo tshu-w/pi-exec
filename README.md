@@ -45,7 +45,6 @@ apply both locally and in remote environments:
   first 1/3 and last 2/3 within Pi's limits, for both foreground results and
   background notifications.
 - `edit` appends the diff (up to 200 lines or 10 KB) to its result.
-- `read` includes the file path when returning an image.
 
 ## Configuration
 

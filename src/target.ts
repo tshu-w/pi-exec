@@ -1,3 +1,6 @@
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { getPackageDir } from "@earendil-works/pi-coding-agent";
 export type Backend = "docker" | "ssh";
 export type Target = { backend: Backend; user?: string; host: string };
 export type Environment = { target: Target; cwd: string; home: string };
@@ -13,7 +16,6 @@ export const formatAddress = (t: Target) => (t.user ? `${t.user}@${t.host}` : t.
 export const formatTarget = (t: Target) => `${t.backend}:${formatAddress(t)}`;
 export const formatEnvironment = (e: Environment) => `${formatTarget(e.target)}:${e.cwd}`;
 export const sameTarget = (a?: Target, b?: Target) => !!a && !!b && formatTarget(a) === formatTarget(b);
-export const expandHome = (p: string, home: string) => {
-	const s = p.startsWith("@") ? p.slice(1) : p;
-	return s === "~" ? home : s.startsWith("~/") ? `${home}${s.slice(1)}` : p;
-};
+// Pi's own path normalization (dist/utils/paths.js), with the environment's home for `~`.
+const { normalizePath } = createRequire(import.meta.url)(join(getPackageDir(), "dist/utils/paths.js")) as { normalizePath(input: string, options?: { homeDir?: string }): string };
+export const expandHome = (p: string, home: string) => normalizePath(p, { homeDir: home });

@@ -108,10 +108,7 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	const fsTools: Array<[any, (o: { target: Target; signal?: AbortSignal }) => any, boolean?, ((r: any, params: any) => any)?]> = [
-		[createReadToolDefinition, createReadOperations, undefined, (res, params) => {
-			if (res.content.some((part: { type: string }) => part.type === "image")) for (const part of res.content) if (part.type === "text" && part.text.startsWith("Read image file [")) part.text = `Read image file ${params.path} ${part.text.slice("Read image file ".length)}`;
-			return res;
-		}],
+		[createReadToolDefinition, createReadOperations],
 		[createWriteToolDefinition, createWriteOperations],
 		[createEditToolDefinition, createEditOperations, undefined, (res) => {
 			const diff = res.details?.diff, [part] = res.content;
@@ -143,7 +140,7 @@ export default function (pi: ExtensionAPI) {
 		...createGrepToolDefinition(initialCwd), defaultActive: false,
 		async execute(id, params, signal, onUpdate, ctx) {
 			const env = current();
-			return env ? grep(env.target, path.posix.resolve(env.cwd, expandHome((params.path || ".").replace(/^@/, "") || ".", env.home)), params, signal, env.cwd) : createGrepToolDefinition(ctx.cwd).execute(id, params, signal, onUpdate, ctx);
+			return env ? grep(env.target, path.posix.resolve(env.cwd, expandHome(params.path || ".", env.home)), params, signal, env.cwd) : createGrepToolDefinition(ctx.cwd).execute(id, params, signal, onUpdate, ctx);
 		},
 	});
 	const baseBash = createBashToolDefinition(initialCwd);

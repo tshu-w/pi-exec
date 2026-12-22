@@ -20,8 +20,9 @@ async function access({ target, signal }: Ops, p: string, ...tests: string[]): P
 	const q = shellQuote(p);
 	let stderr = "";
 	const code = await run(target, `[ -e ${q} ] || exit 3; ${tests.map((t) => `[ ${t} ${q} ] || exit 4`).join("; ")}`, { signal, onStderrText: (t) => void (stderr += t) });
-	if (code === 3) throw new Error(`ENOENT: no such file or directory, access '${p}'`);
-	if (code === 4) throw new Error(`EACCES: permission denied, access '${p}'`);
+	// With their codes, as Node's: Pi tries a path's other spellings only after ENOENT.
+	if (code === 3) throw Object.assign(new Error(`ENOENT: no such file or directory, access '${p}'`), { code: "ENOENT" });
+	if (code === 4) throw Object.assign(new Error(`EACCES: permission denied, access '${p}'`), { code: "EACCES" });
 	if (code !== 0) throw new Error(stderr.trim() || `${target.backend} exited with code ${code}`);
 }
 
