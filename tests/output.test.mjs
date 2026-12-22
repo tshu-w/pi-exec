@@ -185,6 +185,8 @@ for (const remote of [false, true]) {
 			// A macOS screenshot's name has a narrow no-break space before PM.
 			writeFileSync(join(cwd, "Shot 1.02.03\u202FPM.txt"), "shot\n");
 			assert.equal(textOf((await callTool(session, "read", { path: "Shot 1.02.03 PM.txt" })).content), "shot\n");
+			// Under a file, a path is not missing: no other spelling is tried.
+			await assert.rejects(callTool(session, "read", { path: "Shot 1.02.03 PM.txt/notes" }), /not a directory/i);
 		});
 	});
 }

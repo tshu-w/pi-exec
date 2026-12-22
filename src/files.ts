@@ -19,10 +19,13 @@ const catFile = ({ target, signal }: Ops, p: string) => exec(target, `cat -- ${s
 async function access({ target, signal }: Ops, p: string, ...tests: string[]): Promise<void> {
 	const q = shellQuote(p);
 	let stderr = "";
-	const code = await run(target, `[ -e ${q} ] || exit 3; ${tests.map((t) => `[ ${t} ${q} ] || exit 4`).join("; ")}`, { signal, onStderrText: (t) => void (stderr += t) });
+	// Missing: ENOENT only when the nearest existing parent is a folder one can search, as Node reports it.
+	const missing = `d=$(dirname -- ${q}); while [ ! -e "$d" ]; do d=$(dirname -- "$d"); done; [ -d "$d" ] || exit 5; [ -x "$d" ] || exit 4; exit 3`;
+	const code = await run(target, `[ -e ${q} ] || { ${missing}; }; ${tests.map((t) => `[ ${t} ${q} ] || exit 4`).join("; ")}`, { signal, onStderrText: (t) => void (stderr += t) });
 	// With their codes, as Node's: Pi tries a path's other spellings only after ENOENT.
 	if (code === 3) throw Object.assign(new Error(`ENOENT: no such file or directory, access '${p}'`), { code: "ENOENT" });
 	if (code === 4) throw Object.assign(new Error(`EACCES: permission denied, access '${p}'`), { code: "EACCES" });
+	if (code === 5) throw Object.assign(new Error(`ENOTDIR: not a directory, access '${p}'`), { code: "ENOTDIR" });
 	if (code !== 0) throw new Error(stderr.trim() || `${target.backend} exited with code ${code}`);
 }
 

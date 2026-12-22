@@ -1,6 +1,3 @@
-import { createRequire } from "node:module";
-import { join } from "node:path";
-import { getPackageDir } from "@earendil-works/pi-coding-agent";
 export type Backend = "docker" | "ssh";
 export type Target = { backend: Backend; user?: string; host: string };
 export type Environment = { target: Target; cwd: string; home: string };
@@ -16,6 +13,6 @@ export const formatAddress = (t: Target) => (t.user ? `${t.user}@${t.host}` : t.
 export const formatTarget = (t: Target) => `${t.backend}:${formatAddress(t)}`;
 export const formatEnvironment = (e: Environment) => `${formatTarget(e.target)}:${e.cwd}`;
 export const sameTarget = (a?: Target, b?: Target) => !!a && !!b && formatTarget(a) === formatTarget(b);
-// Pi's own path normalization (dist/utils/paths.js), with the environment's home for `~`.
-const { normalizePath } = createRequire(import.meta.url)(join(getPackageDir(), "dist/utils/paths.js")) as { normalizePath(input: string, options?: { homeDir?: string }): string };
-export const expandHome = (p: string, home: string) => normalizePath(p, { homeDir: home });
+// The environment's home for `~`: Pi's own normalizePath takes the local path syntax and decodes file:// URLs, which
+// would change remote paths. A leading `@` stays, as Pi 1.11 keeps it.
+export const expandHome = (p: string, home: string) => (p === "~" ? home : p.startsWith("~/") ? `${home}${p.slice(1)}` : p);
