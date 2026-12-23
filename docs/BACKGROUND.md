@@ -114,4 +114,4 @@ Full output: <log>
 
 `Full output` appears while the log exists. Several commands are reported one after another in the same message, separated by blank lines.
 
-While a background command runs, Pi Exec answers the `session:busy` event (`pi.events.emit("session:busy", query)` with `query = { busy: false }`) by setting `query.busy` to `true`, so an idle session is not shut down.
+While a background command runs, Pi Exec answers the `session:busy` event (`pi.events.emit("session:busy", query)` with `query = { busy: false }`) by setting `query.busy` to `true`, so an idle session is not shut down. While a command it moved to the background past its time limit runs, it also sets `query.awaited` to `true` and adds its job ID to `query.awaitedJobs` when the caller passes that array: the model is waiting for that result, as it is not for a command started with `background: true`.

@@ -54,7 +54,15 @@ export default function (pi: ExtensionAPI) {
 		(content, details) => pi.sendMessage<BashResultDetails>({ customType: MESSAGE_TYPE, content, display: true, details }, { deliverAs: "steer", triggerTurn: true }),
 		(record) => pi.appendEntry<JobRecord>(JOB_ENTRY_TYPE, record),
 	);
-	pi.events.on("session:busy", (q) => { if (jobs.runningBackgroundCount() > 0) (q as { busy: boolean }).busy = true; });
+	// Busy while any background command runs. Awaited while one the model waits on runs, moved there past its time limit;
+	// `awaitedJobs` lists those, for a caller to tell ones its own turn awaits from earlier ones.
+	pi.events.on("session:busy", (q) => {
+		if (jobs.runningBackgroundCount() > 0) (q as { busy: boolean }).busy = true;
+		const ids = jobs.runningAwaitedIds();
+		if (ids.length) { (q as { awaited?: boolean }).awaited = true; (q as { awaitedJobs?: string[] }).awaitedJobs?.push(...ids); }
+	});
+	// A caller whose turn awaited these commands and was stopped: they end without a result.
+	pi.events.on("session:stop-awaited", (q) => { const ids = (q as { ids?: unknown }).ids; if (Array.isArray(ids)) jobs.stopAwaited(ids.filter((id): id is string => typeof id === "string")); });
 
 	let backgroundAfterSecs = DEFAULT_BG_SECS, shellPath: string | undefined, shellCommandPrefix: string | undefined, sessionId: string | undefined, envState: EnvState = null;
 

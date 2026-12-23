@@ -145,12 +145,16 @@ const stillRunning = ({ pgid, log }: Detached) => `The command may still be runn
 const ENDINGS = { aborted: "Cancelled by the user.", environment: "Cancelled by the system: the environment changed." };
 
 export type JobStatus = "running" | "succeeded" | "failed" | "cancelled" | "unknown";
-export type StopReason = "aborted" | "timeout" | "environment" | "session";
-export type BashResultDetails = { id: string; pgid: number; command: string; status: Exclude<JobStatus, "running">; seconds: number; truncation?: TruncationResult; fullOutputPath?: string };
+export type StopReason = "aborted" | "timeout" | "environment" | "session" | "withdrawn";
+export type BashResultDetails = { id: string; pgid: number; command: string; status: Exclude<JobStatus, "running">; seconds: number; awaited?: boolean; truncation?: TruncationResult; fullOutputPath?: string };
 export type JobRecord = { id: string; pgid: number; log: string } & ({ event: "started"; command: string; environment?: string } | { event: "ended" });
 export type Job = {
 	readonly id: string; readonly tail: Output; readonly startedAt: number; readonly client: AbortController; readonly target: Target | undefined; readonly command: string; readonly timeout?: number;
 	detached?: Detached; endedAt?: number; status: JobStatus; ending?: string; exitCode?: number | null; reason?: StopReason; background: boolean;
+	/** Moved to the background past its time limit, so the model awaits its result; not one started there on purpose. */
+	awaited?: boolean;
+	/** Its awaiting turn was stopped: it ends without a result, whatever else stops it. */
+	withdrawn?: boolean;
 	started: Promise<Detached>; ended: Promise<void>; onData?: (d: Buffer) => void; offset: number; timer?: NodeJS.Timeout; cancelStart: (e: Error) => void;
 	cancelledAtStart: boolean; stopping?: Promise<void>; unconfirmed: boolean;
 };
@@ -205,7 +209,7 @@ export class Jobs {
 		this.background = [];
 	}
 
-	async moveToBackground(job: StartedJob): Promise<void> {
+	async moveToBackground(job: StartedJob, awaited = false): Promise<void> {
 		const { pgid, log } = job.detached;
 		try {
 			this.record({ event: "started", id: job.id, pgid, log, command: job.command, ...(job.target && { environment: formatTarget(job.target) }) });
@@ -215,11 +219,13 @@ export class Jobs {
 			await job.ended.catch(() => { job.unconfirmed = true; });
 			throw err;
 		}
-		job.onData = undefined; job.background = true; this.background.push(job);
+		job.onData = undefined; job.background = true; job.awaited = awaited; this.background.push(job);
 		this.changed("status", job);
 	}
 
 	runningBackgroundCount() { let n = 0; for (const j of this.background) if (j.status === "running") n++; return n; }
+	stopAwaited(ids: string[]) { for (const j of this.background) if (j.awaited && ids.includes(j.id) && j.status === "running") { j.withdrawn = true; void this.stop(j, "withdrawn"); } }
+	runningAwaitedIds() { return this.background.filter((j) => j.status === "running" && j.awaited).map((j) => j.id); }
 	list() { return [...this.background].sort((a, b) => Number(b.status === "running") - Number(a.status === "running") || b.startedAt - a.startedAt); }
 	onChange(fn: JobListener) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 	private changed(change: "status" | "output", job: Job) { for (const fn of this.listeners) fn(change, job); }
@@ -247,16 +253,18 @@ export class Jobs {
 		if (job.cancelledAtStart && !job.unconfirmed) void removeLog(job.target, job.detached.log);
 		if (job.unconfirmed && job.reason !== "session") [job.status, job.ending] = ["unknown", stillRunning(job.detached)];
 		else if (job.reason === "timeout") [job.status, job.ending] = ["failed", `Command timed out after ${job.timeout} seconds`];
-		else if (job.reason === "session") job.status = "cancelled";
+		else if (job.reason === "session" || job.reason === "withdrawn") job.status = "cancelled";
 		else if (job.reason) [job.status, job.ending] = ["cancelled", ENDINGS[job.reason]];
 		else if (lost) [job.status, job.ending] = ["failed", "Command lost because the environment became unreachable"];
 		else if (exitCode === null) [job.status, job.ending] = ["failed", "Command terminated without an exit code"];
 		else { job.status = exitCode === 0 ? "succeeded" : "failed"; if (exitCode !== 0) job.ending = `Command exited with code ${exitCode}`; }
 		if (!job.background) return;
 		this.changed("status", job);
+		// One that its awaiting turn was stopped for reports to no one, but is recorded as ended, also while closing.
+		if (job.withdrawn) return this.record({ event: "ended", id: job.id, pgid: job.detached.pgid, log: job.detached.log });
 		if (this.closing || job.reason === "session") return;
 		const { text, truncation } = jobResult(job), seconds = Math.round(((job.endedAt ?? Date.now()) - job.startedAt) / 100) / 10;
-		const details: BashResultDetails = { id: job.id, pgid: job.detached.pgid, command: job.command, status: job.status, seconds, ...(truncation && { truncation, fullOutputPath: job.detached.log }) };
+		const details: BashResultDetails = { id: job.id, pgid: job.detached.pgid, command: job.command, status: job.status, seconds, ...(job.awaited && { awaited: true }), ...(truncation && { truncation, fullOutputPath: job.detached.log }) };
 		this.notify(`<${MESSAGE_TYPE} pgid="${details.pgid}" status="${details.status}">\nCommand: ${titleOf(job.command)}\nWall time ${seconds.toFixed(1)} seconds\nOutput:\n\n${text}\n</${MESSAGE_TYPE}>`, details);
 	}
 }
@@ -279,7 +287,7 @@ const createBashOps = (jobs: Jobs, target: Target | undefined, opts: BashOptions
 			const shouldMove = opts.moveAfterMs === 0 || (await (opts.moveAfterMs !== undefined ? Promise.race([job.ended, new Promise<"moved">((res) => { timer = setTimeout(() => res("moved"), opts.moveAfterMs); })]) : job.ended)) === "moved";
 			if (shouldMove && job.status === "running" && isStarted(job)) {
 				if (job.reason) await job.ended;
-				else { await jobs.moveToBackground(job); throw new Error(MOVED); }
+				else { await jobs.moveToBackground(job, opts.moveAfterMs !== 0); throw new Error(MOVED); }
 			}
 		} finally { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); job.onData = undefined; }
 		const re = reasonErr(job, timeout);

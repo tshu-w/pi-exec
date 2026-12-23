@@ -34,7 +34,8 @@ test("a long command moves to the background, and its notification follows Pi's 
 		const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => i + from).join("\n");
 		assert.match(textOf(message.content), new RegExp(`^<bash-result pgid="${pgid}" status="failed">\nCommand: sleep 1.5; seq 1 3000; exit 1\nWall time [\\d.]+ seconds\nOutput:\n\n`));
 		assert.ok(textOf(message.content).endsWith(`\n\n${range(1, 666)}\n\n[... 1000 lines (4.6KB) omitted ...]\n\n${range(1667, 3000)}\n\n[Showing lines 1-666 and 1667-3000 of 3000. Full output: ${fullOutputPath}]\n\nCommand exited with code 1\n</bash-result>`));
-		assert.deepEqual(Object.keys(message.details).sort(), ["command", "fullOutputPath", "id", "pgid", "seconds", "status", "truncation"]);
+		// A command moved past its time limit is one the model awaits.
+		assert.deepEqual(Object.keys(message.details).sort(), ["awaited", "command", "fullOutputPath", "id", "pgid", "seconds", "status", "truncation"]);
 		assert.equal(readFileSync(fullOutputPath, "utf8").split("\n").length, 3001);
 
 		const started = await callTool(session, "bash", { command: "printf 'one\\ntwo'", background: true });
@@ -179,4 +180,51 @@ test("persist failure during auto-background keeps log already published by prog
 		assert.ok(publishedLog);
 		assert.equal(existsSync(publishedLog), true);
 	});
+});
+
+test("a command moved to the background past its time limit is awaited; one started there on purpose is not", async () => {
+	const eventBus = pi.createEventBus();
+	const query = () => { const q = { busy: false, awaited: false, awaitedJobs: [] }; eventBus.emit("session:busy", q); return { busy: q.busy, awaited: q.awaited, jobs: q.awaitedJobs.length }; };
+	await withSession("pi-exec-awaited-", async ({ cwd, session }) => {
+		const started = await callTool(session, "bash", { command: "sleep 30", background: true });
+		assert.deepEqual(query(), { busy: true, awaited: false, jobs: 0 });
+		const marker = join(cwd, "done");
+		const moved = await callTool(session, "bash", { command: `sleep 2; touch ${marker}` });
+		assert.match(textOf(moved.content), /^Command moved to the background/);
+		assert.deepEqual(query(), { busy: true, awaited: true, jobs: 1 });
+		await waitUntil(() => session.messages.some((m) => m.customType === "bash-result"), { intervalMs: 100 });
+		assert.deepEqual(query(), { busy: true, awaited: false, jobs: 0 });
+		await session.extensionRunner.emit({ type: "session_shutdown" });
+		assert.deepEqual(query(), { busy: false, awaited: false, jobs: 0 });
+	}, eventBus);
+});
+
+test("a command whose awaiting turn was stopped ends without a result", async () => {
+	const eventBus = pi.createEventBus();
+	const ids = () => { const q = { busy: false, awaitedJobs: [] }; eventBus.emit("session:busy", q); return q.awaitedJobs; };
+	await withSession("pi-exec-withdrawn-", async ({ session }) => {
+		const moved = await callTool(session, "bash", { command: "sleep 30" });
+		assert.match(textOf(moved.content), /^Command moved to the background/);
+		const [id] = ids();
+		eventBus.emit("session:stop-awaited", { ids: [id] });
+		await waitUntil(() => ids().length === 0, { intervalMs: 100 });
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		// Nor after a reload: it is recorded as ended, not lost.
+		await session.extensionRunner.emit({ type: "session_start", reason: "reload" });
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		assert.equal(session.messages.filter((m) => m.customType === "bash-result").length, 0);
+	}, eventBus);
+});
+
+test("a command withdrawn as its session closes is recorded as ended, not lost", async () => {
+	const eventBus = pi.createEventBus();
+	const ids = () => { const q = { busy: false, awaitedJobs: [] }; eventBus.emit("session:busy", q); return q.awaitedJobs; };
+	await withSession("pi-exec-withdrawn-closing-", async ({ session }) => {
+		await callTool(session, "bash", { command: "sleep 30" });
+		eventBus.emit("session:stop-awaited", { ids: ids() });
+		await session.extensionRunner.emit({ type: "session_shutdown" });
+		await session.extensionRunner.emit({ type: "session_start", reason: "reload" });
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		assert.equal(session.messages.filter((m) => m.customType === "bash-result").length, 0);
+	}, eventBus);
 });
