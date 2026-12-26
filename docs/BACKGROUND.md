@@ -8,10 +8,10 @@ A `bash` command runs in the foreground or the background, locally, in a Docker 
 
 #### `description`
 
-Pi's `bash` description, with `last ` removed from its truncation note, this after its `Optionally provide a timeout in seconds.`, where `<N>` is `backgroundAfterSecs` (§2):
+Pi's `bash` description, with `last ` removed from its truncation note, this after its `Optionally provide a timeout in seconds.`, where `<N>` is `backgroundAfterSecs` and `<M>` is `defaultTimeoutSecs` (§2):
 
 ```text
-Without one, a command still running after <N> seconds moves to the background.
+Without one, a command is stopped after <M> seconds. A command still running after <N> seconds moves to the background.
 ```
 
 and at its end:
@@ -26,12 +26,19 @@ Pi's `bash` guidelines.
 
 #### `parameters`
 
-- `command` and `timeout`: as in Pi's `bash`.
+- `command`: as in Pi's `bash`.
+- `timeout`: `Timeout in seconds (default: <M>)`.
 - `background`: whether to return at once and run the command in the background (default: `false`).
 
 ## 2. Moving to the background
 
-A foreground command without a timeout still running after `backgroundAfterSecs` seconds (under `"pi-exec"` in Pi's settings: a positive number, default 120; any other value means 120) moves to the background; one with a timeout stays in the foreground until it ends or times out. With `background=true`, a command starts in the background, and its timeout still applies.
+A foreground command still running after `backgroundAfterSecs` seconds (under `"pi-exec"` in Pi's settings: a positive number of seconds up to 2147483, default 120; any other value means 120) moves to the background, whether or not it has a timeout. A timeout bounds how long a command runs, counted from its launch, connecting to its environment included; without one, a command stops after `defaultTimeoutSecs` seconds (also under `"pi-exec"`: a positive number up to 2147483, default 3600; any other value means 3600). Pi stops a command at its limit; one lost with an unreachable environment may run on there. With `background=true`, a command starts in the background, under the same limits. A long-running service takes a timeout as long as it should run.
+
+A `timeout` above 2147483 seconds fails before the command starts:
+
+```text
+`timeout` must be at most 2147483 seconds.
+```
 
 The results, for a moved and a started command, include no output; details are `{ pgid, fullOutputPath }`, with no `structuredContent`:
 
@@ -40,7 +47,7 @@ Command moved to the background (process group 12345). Full output: /tmp/pi-bash
 Command started (process group 12345). Full output: /tmp/pi-bash-a1b2c3/output.log
 ```
 
-In nested tool calls, such as from a `codemode` script, commands stay in the foreground, and `background` fails with:
+In nested tool calls, such as from a `codemode` script, commands stay in the foreground until they end or reach their limit, and `background` fails with:
 
 ```text
 `background` is not available in nested tool calls.
@@ -73,7 +80,7 @@ Command exited with code 1
 Each `status` maps to a last line:
 
 - `succeeded`: none.
-- `failed`: `Command exited with code N`, `Command timed out after N seconds`, `Command terminated without an exit code`, or `Command lost because the environment became unreachable`.
+- `failed`: `Command exited with code N`, `Command timed out after N seconds`, `Command timed out after the default N seconds; set a longer timeout if it needs more time`, `Command terminated without an exit code`, or `Command lost because the environment became unreachable`.
 - `cancelled`: `Cancelled by the user.` (stopped in `/jobs`) or `Cancelled by the system: the environment changed.` ([Environment switch and session end](#6-environment-switch-and-session-end)).
 - `unknown`: `The command may still be running (process group N). Check before retrying. Full output: <log>` when its stop could not reach its environment, which keeps its log; and in the report after a restart ([Environment switch and session end](#6-environment-switch-and-session-end)).
 
@@ -114,4 +121,4 @@ Full output: <log>
 
 `Full output` appears while the log exists. Several commands are reported one after another in the same message, separated by blank lines.
 
-While a background command runs, Pi Exec answers the `session:busy` event (`pi.events.emit("session:busy", query)` with `query = { busy: false }`) by setting `query.busy` to `true`, so an idle session is not shut down. While a command it moved to the background past its time limit runs, it also sets `query.awaited` to `true` and adds its job ID to `query.awaitedJobs` when the caller passes that array: the model is waiting for that result, as it is not for a command started with `background: true`.
+While a background command runs, Pi Exec answers the `session:busy` event (`pi.events.emit("session:busy", query)` with `query = { busy: false }`) by setting `query.busy` to `true`, so an idle session is not shut down. While a command it moved to the background past `backgroundAfterSecs` runs, it also sets `query.awaited` to `true` and adds its job ID to `query.awaitedJobs` when the caller passes that array: the model is waiting for that result, as it is not for a command started with `background: true`.

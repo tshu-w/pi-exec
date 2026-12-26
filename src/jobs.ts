@@ -5,7 +5,7 @@ import { type Detached, type Ended, launch, type LaunchOptions, removeLog, stop,
 import { formatTarget, type Target } from "./target.ts";
 
 export const MESSAGE_TYPE = "bash-result";
-const RECONNECT_MS = 2000, RECONNECT_MAX_MS = 60_000, LOST_AFTER_MS = 5 * 60_000, STOP_WAIT_MS = 2000, START_WAIT_MS = 15_000;
+const MAX_TIMER_MS = 2 ** 31 - 1, RECONNECT_MS = 2000, RECONNECT_MAX_MS = 60_000, LOST_AFTER_MS = 5 * 60_000, STOP_WAIT_MS = 2000, START_WAIT_MS = 15_000;
 const MOVED = "pi-exec:moved", ENVIRONMENT_CHANGED = "pi-exec:environment-changed";
 
 const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
@@ -155,6 +155,8 @@ export type Job = {
 	awaited?: boolean;
 	/** Its awaiting turn was stopped: it ends without a result, whatever else stops it. */
 	withdrawn?: boolean;
+	/** Its timeout is the default one, as the model gave none. */
+	readonly defaultLimit?: boolean;
 	started: Promise<Detached>; ended: Promise<void>; onData?: (d: Buffer) => void; offset: number; timer?: NodeJS.Timeout; cancelStart: (e: Error) => void;
 	cancelledAtStart: boolean; stopping?: Promise<void>; unconfirmed: boolean;
 };
@@ -173,17 +175,23 @@ export class Jobs {
 
 	constructor(notify: (text: string, details: BashResultDetails) => void, record: (record: JobRecord) => void) { this.notify = notify; this.record = record; }
 
-	start(target: Target | undefined, options: Omit<LaunchOptions, "onStart" | "onData" | "signal">, timeout?: number): Job {
+	/** `timeout` in seconds; a `defaultLimit` one, given for a command without a timeout, keeps no process alive. */
+	start(target: Target | undefined, options: Omit<LaunchOptions, "onStart" | "onData" | "signal">, timeout?: number, defaultLimit = false): Job {
 		let onStart!: (d: Detached) => void, cancelStart!: (e: Error) => void;
 		const started = new Promise<Detached>((res, rej) => { onStart = res; cancelStart = rej; });
-		const job: Job = { id: randomUUID(), tail: new Output(), startedAt: Date.now(), client: new AbortController(), target, command: options.command, timeout, status: "running", background: false, started, ended: Promise.resolve(), offset: 0, cancelStart, cancelledAtStart: false, unconfirmed: false };
+		const job: Job = { id: randomUUID(), tail: new Output(), startedAt: Date.now(), client: new AbortController(), target, command: options.command, timeout, defaultLimit, status: "running", background: false, started, ended: Promise.resolve(), offset: 0, cancelStart, cancelledAtStart: false, unconfirmed: false };
 		this.running.add(job);
 		const onData = (d: Buffer) => { job.offset += d.length; job.tail.append(d); job.onData?.(d); if (job.background) this.changed("output", job); };
 		const failStart = (e: unknown) => { clearTimeout(job.timer); this.running.delete(job); job.cancelStart(e instanceof Error ? e : new Error(String(e))); };
 		job.ended = launch(target, { ...options, signal: job.client.signal, onData, onStart: (detached) => { const s = Object.assign(job, { detached }); if (job.reason) void this.kill(s); onStart(detached); } })
 			.catch((e: unknown) => (isStarted(job) ? this.reattach(job, onData) : Promise.reject(e)))
 			.then(async (ended) => { if (!isStarted(job)) return failStart(new Error("Command ended before starting")); if (job.stopping) await job.stopping; this.finish(job, ended); }, failStart);
-		if (timeout !== undefined) job.timer = setTimeout(() => void this.stop(job, "timeout"), timeout * 1000);
+		// Counted from the launch, connecting included. Node fires a longer timer at once, so one past its range waits for
+		// the range's end. A process waiting on an explicit timeout stays alive for it, as before there was a default one.
+		if (timeout !== undefined) {
+			job.timer = setTimeout(() => void this.stop(job, "timeout"), Math.min(timeout * 1000, MAX_TIMER_MS));
+			if (defaultLimit) job.timer.unref();
+		}
 		return job;
 	}
 
@@ -252,7 +260,7 @@ export class Jobs {
 		clearTimeout(job.timer); this.running.delete(job); job.tail.finish(); job.endedAt = Date.now(); job.exitCode = exitCode;
 		if (job.cancelledAtStart && !job.unconfirmed) void removeLog(job.target, job.detached.log);
 		if (job.unconfirmed && job.reason !== "session") [job.status, job.ending] = ["unknown", stillRunning(job.detached)];
-		else if (job.reason === "timeout") [job.status, job.ending] = ["failed", `Command timed out after ${job.timeout} seconds`];
+		else if (job.reason === "timeout") [job.status, job.ending] = ["failed", job.defaultLimit ? `Command timed out after the default ${job.timeout} seconds; set a longer timeout if it needs more time` : `Command timed out after ${job.timeout} seconds`];
 		else if (job.reason === "session" || job.reason === "withdrawn") job.status = "cancelled";
 		else if (job.reason) [job.status, job.ending] = ["cancelled", ENDINGS[job.reason]];
 		else if (lost) [job.status, job.ending] = ["failed", "Command lost because the environment became unreachable"];
@@ -269,7 +277,7 @@ export class Jobs {
 	}
 }
 
-type BashOptions = { shell?: string[]; moveAfterMs?: number; onJob?: (job: Job) => void };
+type BashOptions = { shell?: string[]; moveAfterMs?: number; defaultLimit?: boolean; onJob?: (job: Job) => void };
 type ToolResult = AgentToolResult<any> & { structuredContent?: any; isError?: boolean };
 const reasonErr = (j: Job, timeout?: number) => j.reason === "aborted" ? new Error("aborted") : j.reason === "timeout" ? new Error(`timeout:${timeout}`) : j.reason === "environment" ? new Error(ENVIRONMENT_CHANGED) : undefined;
 
@@ -277,7 +285,7 @@ const createBashOps = (jobs: Jobs, target: Target | undefined, opts: BashOptions
 	exec: async (command, cwd, { onData, signal, timeout, env }) => {
 		if (signal?.aborted) throw new Error("aborted");
 		const exports = target ? Object.fromEntries(Object.entries(env ?? {}).filter((e): e is [string, string] => e[0].startsWith("PI_") && e[1] !== undefined)) : undefined;
-		const job = jobs.start(target, { command, cwd, exports, env: target ? undefined : env, shell: opts.shell }, timeout);
+		const job = jobs.start(target, { command, cwd, exports, env: target ? undefined : env, shell: opts.shell }, timeout, opts.defaultLimit);
 		job.onData = onData; opts.onJob?.(job);
 		const onAbort = () => { if (!job.background) void jobs.stop(job, "aborted"); };
 		signal?.addEventListener("abort", onAbort, { once: true });

@@ -12,7 +12,7 @@ import { type BashResultDetails, createUserBashOperations, executeBash, type Job
 import { type Environment, expandHome, formatAddress, formatEnvironment, formatTarget, parseEnvironment, sameTarget, type Target, USAGE } from "./target.ts";
 import { registerJobsUi, renderBashResult } from "./ui.ts";
 
-const ENTRY_TYPE = "env-state", JOB_ENTRY_TYPE = "bash-job", DEFAULT_BG_SECS = 120, DIFF_MAX_LINES = 200, DIFF_MAX_BYTES = 10 * 1024;
+const ENTRY_TYPE = "env-state", JOB_ENTRY_TYPE = "bash-job", DEFAULT_BG_SECS = 120, DEFAULT_TIMEOUT_SECS = 3600, MAX_TIMEOUT_SECS = 2_147_483, DIFF_MAX_LINES = 200, DIFF_MAX_BYTES = 10 * 1024;
 const LOST_RESULT = "Outcome unknown after restart; the command may still be running. Check before retrying.";
 const ENV_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"];
 const CONTEXT_FILES = "AGENTS.override.md AGENTS.md AGENTS.MD CLAUDE.md CLAUDE.MD";
@@ -64,7 +64,7 @@ export default function (pi: ExtensionAPI) {
 	// A caller whose turn awaited these commands and was stopped: they end without a result.
 	pi.events.on("session:stop-awaited", (q) => { const ids = (q as { ids?: unknown }).ids; if (Array.isArray(ids)) jobs.stopAwaited(ids.filter((id): id is string => typeof id === "string")); });
 
-	let backgroundAfterSecs = DEFAULT_BG_SECS, shellPath: string | undefined, shellCommandPrefix: string | undefined, sessionId: string | undefined, envState: EnvState = null;
+	let backgroundAfterSecs = DEFAULT_BG_SECS, defaultTimeoutSecs = DEFAULT_TIMEOUT_SECS, shellPath: string | undefined, shellCommandPrefix: string | undefined, sessionId: string | undefined, envState: EnvState = null;
 
 	pi.events.on("agent:spawn", (data) => {
 		const child = data as { spawnerId: string; disown: boolean; cwd?: string; entries: { customType: string; data: unknown }[]; error?: string };
@@ -152,16 +152,23 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 	const baseBash = createBashToolDefinition(initialCwd);
-	const describeBash = () => `${baseBash.description.replace("truncated to last ", "truncated to ").replace("Optionally provide a timeout in seconds.", `$& Without one, a command still running after ${backgroundAfterSecs} seconds moves to the background.`)} When a background command ends, you receive a notification with the result.`;
+	const describeBash = () => `${baseBash.description.replace("truncated to last ", "truncated to ").replace("Optionally provide a timeout in seconds.", `$& Without one, a command is stopped after ${defaultTimeoutSecs} seconds. A command still running after ${backgroundAfterSecs} seconds moves to the background.`)} When a background command ends, you receive a notification with the result.`;
+	const bashParameters = () => Type.Object({
+		...baseBash.parameters.properties,
+		timeout: Type.Optional(Type.Number({ description: `Timeout in seconds (default: ${defaultTimeoutSecs})` })),
+		background: Type.Optional(Type.Boolean({ description: "Whether to return at once and run the command in the background (default: false)" })),
+	});
 	const bash = {
-		...baseBash, description: describeBash(),
-		parameters: Type.Object({ ...baseBash.parameters.properties, background: Type.Optional(Type.Boolean({ description: "Whether to return at once and run the command in the background (default: false)" })) }),
+		...baseBash, description: describeBash(), parameters: bashParameters(),
 		async execute(id: string, params: { command: string; timeout?: number; background?: boolean }, signal: AbortSignal | undefined, onUpdate: any, ctx: ExtensionToolContext) {
 			const env = current(), nested = id.includes("/");
 			if (params.background && nested) throw new Error("`background` is not available in nested tool calls.");
-			const moveAfterMs = params.background ? 0 : nested || params.timeout !== undefined ? undefined : backgroundAfterSecs * 1000;
+			if (params.timeout !== undefined && params.timeout > MAX_TIMEOUT_SECS) throw new Error(`\`timeout\` must be at most ${MAX_TIMEOUT_SECS} seconds.`);
+			// Every command waits in the foreground for at most backgroundAfterSecs; its timeout only bounds how long it runs.
+			const moveAfterMs = params.background ? 0 : nested ? undefined : backgroundAfterSecs * 1000;
+			const defaultLimit = params.timeout === undefined, timeout = params.timeout ?? defaultTimeoutSecs;
 			const { shell, args } = !env ? getShellConfig(shellPath) : { shell: "", args: [] };
-			return executeBash(jobs, env?.target, env?.cwd ?? ctx.cwd, { moveAfterMs, started: params.background, commandPrefix: shellCommandPrefix, ...(!env && { shell: [shell, ...args] }) }, id, params, signal, onUpdate, env ? { ...ctx, cwd: env.cwd } : ctx);
+			return executeBash(jobs, env?.target, env?.cwd ?? ctx.cwd, { moveAfterMs, defaultLimit, started: params.background, commandPrefix: shellCommandPrefix, ...(!env && { shell: [shell, ...args] }) }, id, { ...params, timeout }, signal, onUpdate, env ? { ...ctx, cwd: env.cwd } : ctx);
 		},
 		renderResult: renderBashResult(baseBash.renderResult!),
 	};
@@ -193,10 +200,12 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (event, ctx) => {
 		sessionId = ctx.sessionManager.getSessionId();
-		const settings = SettingsManager.create(ctx.cwd, getAgentDir()), secs = (settings.getSettings() as Record<string, any>)["pi-exec"]?.backgroundAfterSecs;
+		const settings = SettingsManager.create(ctx.cwd, getAgentDir()), own = (settings.getSettings() as Record<string, any>)["pi-exec"];
+		// Seconds Node's timers can wait.
+		const positive = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) && v > 0 && v <= MAX_TIMEOUT_SECS ? v : fallback);
 		shellPath = settings.getShellPath(); shellCommandPrefix = settings.getShellCommandPrefix();
-		backgroundAfterSecs = typeof secs === "number" && Number.isFinite(secs) && secs > 0 ? secs : DEFAULT_BG_SECS;
-		if (bash.description !== describeBash()) { bash.description = describeBash(); pi.registerTool(bash); }
+		backgroundAfterSecs = positive(own?.backgroundAfterSecs, DEFAULT_BG_SECS); defaultTimeoutSecs = positive(own?.defaultTimeoutSecs, DEFAULT_TIMEOUT_SECS);
+		if (bash.description !== describeBash()) { Object.assign(bash, { description: describeBash(), parameters: bashParameters() }); pi.registerTool(bash); }
 		jobs.open(); ui.start(ctx); await reportLost(ctx);
 		const flag = pi.getFlag("env"), persisted = findPersisted(ctx.sessionManager.getBranch() as SessionEntry[]);
 		if (typeof flag === "string" && flag.trim() && (event.reason === "startup" || event.reason === "new" || !persisted.found)) {

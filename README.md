@@ -34,8 +34,9 @@ there.
 Agents that [pi-agents](https://github.com/tshu-w/pi-agents) creates run in
 the same environment, resolve `cwd` there, and cannot be disowned.
 
-Pi Exec moves a `bash` command without a timeout to the background if it is
-still running after `backgroundAfterSecs` and notifies the model when it ends.
+Pi Exec moves a `bash` command to the background if it is still running
+after `backgroundAfterSecs`, stops one without a timeout after
+`defaultTimeoutSecs`, and notifies the model when it ends.
 `/jobs` lists background commands. See [docs/BACKGROUND.md](docs/BACKGROUND.md).
 
 Tool output refinements (inspired by Hugging Face's

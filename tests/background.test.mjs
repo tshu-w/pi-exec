@@ -22,7 +22,7 @@ async function withSession(prefix, fn, eventBus) {
 test("a long command moves to the background, and its notification follows Pi's bash result", async () => {
 	await withSession("pi-exec-background-", async ({ session }) => {
 		const { description } = session.getAllTools().find((tool) => tool.name === "bash");
-		assert.match(description, /Optionally provide a timeout in seconds\. Without one, a command still running after 1 seconds moves to the background\. When a background command ends, you receive a notification with the result\.$/);
+		assert.match(description, /Optionally provide a timeout in seconds\. Without one, a command is stopped after 3600 seconds\. A command still running after 1 seconds moves to the background\. When a background command ends, you receive a notification with the result\.$/);
 		const moved = await callTool(session, "bash", { command: "sleep 1.5; seq 1 3000; exit 1" });
 		const { pgid, fullOutputPath } = moved.details;
 		assert.match(fullOutputPath, /\/pi-bash-[^/]+\/output\.log$/);
@@ -63,14 +63,6 @@ test("a long command moves to the background, and its notification follows Pi's 
 		const id = "parent/1";
 		const nested = session.getToolDefinition("bash").execute(id, { command: "true", background: true }, undefined, undefined, session.extensionRunner.createToolContext(id));
 		await assert.rejects(nested, /^Error: `background` is not available in nested tool calls\.$/);
-	});
-});
-
-test("a command with a timeout stays in the foreground past backgroundAfterSecs", async () => {
-	await withSession("pi-exec-timeout-", async ({ session }) => {
-		const result = await callTool(session, "bash", { command: "sleep 1.5; echo done", timeout: 10 });
-		assert.equal(textOf(result.content).trim(), "done");
-		assert.equal(result.details?.pgid, undefined);
 	});
 });
 
